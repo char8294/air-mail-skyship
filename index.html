@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1a1138">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23241548'/%3E%3Crect x='12' y='19' width='40' height='27' rx='3' fill='%23ffd9a0' stroke='%23e1703a' stroke-width='3'/%3E%3Cpath d='M13 21l19 15 19-15' fill='none' stroke='%23e1703a' stroke-width='3.5' stroke-linejoin='round'/%3E%3Ccircle cx='32' cy='36' r='4' fill='%23e1703a'/%3E%3C/svg%3E">
+  <meta name="description" content="Air Mail: Sky Duel — เกมเรือบินรบ 1v1 สไตล์ low-poly steampunk บนทะเลเมฆ ใช้คีย์บอร์ดบังคับ ยิงปืนใหญ่สองกราบ ปืนหัวเรือ พุ่งชน Boost เปลี่ยนกระสุน 4 ชนิด และสกิลประจำเรือ">
+  <title>Air Mail: Sky Duel · 浮空邮船 1v1</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main id="app" class="app is-loading phase-menu">
+    <canvas id="scene" tabindex="0" aria-label="Air Mail: Sky Duel เกมเรือบินรบ 1v1——บังคับด้วยคีย์บอร์ด A/D เลี้ยว W/S คันเร่ง Q/E ปืนใหญ่สองกราบ Space ปืนหัวเรือ Shift Boost F สกิล 1-4 เปลี่ยนกระสุน"></canvas>
+
+    <div class="atmosphere" aria-hidden="true">
+      <div class="sun-bloom" id="sunBloom"></div>
+      <div class="screen-glow"></div>
+      <div class="vignette"></div>
+      <div class="grain"></div>
+      <div class="wind-layer" id="windLayer">
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+      </div>
+      <div class="fx fx-boost" id="fxBoost"></div>
+      <div class="fx fx-hit" id="fxHit"></div>
+      <div class="fx fx-low" id="fxLow"></div>
+    </div>
+
+    <!-- ── 左上：品牌標題（มุมซ้ายบน） ─────────────────────── -->
+    <header class="brand" id="brand">
+      <div class="brand-seal" aria-hidden="true">
+        <svg viewBox="0 0 120 120" role="presentation">
+          <defs>
+            <path id="sealArc" d="M 60,60 m -42,0 a 42,42 0 1,1 84,0 a 42,42 0 1,1 -84,0"></path>
+          </defs>
+          <circle cx="60" cy="60" r="56.5" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="1.5 4.5" opacity=".65"></circle>
+          <circle cx="60" cy="60" r="52.5" fill="none" stroke="currentColor" stroke-width="1.5"></circle>
+          <circle cx="60" cy="60" r="31" fill="none" stroke="currentColor" stroke-width="1" opacity=".7"></circle>
+          <text class="seal-ring-text" font-size="8.1" letter-spacing="2.35" fill="currentColor">
+            <textPath href="#sealArc" startOffset="2%">AIR MAIL · SKY POST · EST. 1887 · </textPath>
+          </text>
+          <g fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M 43 59 C 36 55, 30 54, 22 55"></path>
+            <path d="M 43 64 C 36 64, 31 65, 25 68"></path>
+            <path d="M 77 59 C 84 55, 90 54, 98 55"></path>
+            <path d="M 77 64 C 84 64, 89 65, 95 68"></path>
+          </g>
+          <g transform="rotate(-7 60 63)">
+            <rect x="43" y="53" width="34" height="23" rx="1.6" fill="var(--ink-dark)" stroke="currentColor" stroke-width="2.2"></rect>
+            <path d="M 44.5 55 L 60 66.5 L 75.5 55" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"></path>
+            <circle cx="60" cy="66" r="2.5" fill="var(--orange)"></circle>
+          </g>
+        </svg>
+      </div>
+      <div class="brand-copy">
+        <p class="brand-kicker">
+          <span class="kicker-stripe" aria-hidden="true"></span>
+          <span>SKY POST</span>
+          <span class="kicker-dot">✦</span>
+          <span>云海航线 · SKY DUEL</span>
+        </p>
+        <h1 class="brand-title"><span class="title-air">Air</span> <span class="title-mail">Mail</span></h1>
+        <p class="brand-sub">
+          <span class="sub-cn">浮空邮船</span>
+          <span class="sub-line" aria-hidden="true"></span>
+          <span class="sub-en">Cloud-Sea <em>Dogfight</em></span>
+        </p>
+      </div>
+    </header>
+
+    <!-- ── 頂部小工具（เสียง） ─────────────────────────────── -->
+    <div class="top-tools">
+      <button class="icon-btn" id="btnMute" type="button" title="เปิด/ปิดเสียง (M)" aria-label="เปิดหรือปิดเสียง">♪</button>
+    </div>
+
+    <!-- ── เกม HUD (แสดงระหว่างต่อสู้) ─────────────────────── -->
+    <div class="hud" id="hud" aria-hidden="true">
+      <!-- แถบดวลด้านบน -->
+      <section class="duel-bar">
+        <div class="duel-side duel-side--player">
+          <div class="duel-name-row">
+            <span class="duel-tag">YOU</span>
+            <strong id="hudPName">Aeropostale</strong>
+            <span class="duel-sub" id="hudPSub">POSTAL CRUISER</span>
+          </div>
+          <div class="hp-bar hp-bar--player">
+            <span class="hp-fill" id="hudPHp"></span>
+            <span class="hp-shine"></span>
+            <span class="hp-text" id="hudPHpTxt">172 / 172</span>
+          </div>
+          <div class="duel-status" id="hudPStatus"></div>
+        </div>
+        <div class="duel-center">
+          <span class="duel-vs">VS</span>
+          <span class="duel-timer" id="hudTimer">0:00</span>
+        </div>
+        <div class="duel-side duel-side--enemy">
+          <div class="duel-name-row">
+            <span class="duel-sub" id="hudESub">IRON RAM</span>
+            <strong id="hudEName">Bulwark</strong>
+            <span class="duel-tag duel-tag--enemy">RIVAL</span>
+          </div>
+          <div class="hp-bar hp-bar--enemy">
+            <span class="hp-fill" id="hudEHp"></span>
+            <span class="hp-shine"></span>
+            <span class="hp-text" id="hudEHpTxt">198 / 198</span>
+          </div>
+          <div class="duel-status" id="hudEStatus"></div>
+        </div>
+      </section>
+
+      <!-- แผงนักบินด้านซ้ายล่าง: Boost + Skill -->
+      <section class="pilot-panel">
+        <div class="pilot-top">
+          <div class="boost-wrap">
+            <div class="panel-label">
+              <span class="pl-title">BOOST</span>
+              <kbd>SHIFT</kbd>
+              <em class="pl-state" id="boostState">READY</em>
+            </div>
+            <div class="boost-bar" id="boostBar">
+              <span class="boost-fill" id="boostFill"></span>
+              <i class="boost-cut" style="left:40%"></i>
+              <span class="boost-ticks"><i></i><i></i><i></i></span>
+            </div>
+            <div class="boost-sub" id="boostSub">พลังงาน 100% · ใช้ 40</div>
+          </div>
+          <div class="skill-wrap">
+            <div class="skill-btn" id="skillBtn">
+              <span class="skill-ring" id="skillRing"></span>
+              <span class="skill-glyph" id="skillGlyph">F</span>
+            </div>
+            <div class="skill-info">
+              <div class="panel-label"><span class="pl-title" id="skillName">EXPRESS MAIL</span><kbd>F</kbd></div>
+              <div class="skill-state" id="skillState">พร้อมใช้</div>
+              <div class="skill-th" id="skillTh">ไปรษณีย์ด่วน</div>
+            </div>
+          </div>
+        </div>
+        <div class="passive-line"><span class="passive-dot"></span><span id="passiveLine">Reload เร็วขึ้น 10% · กันสถานะ Mark</span></div>
+      </section>
+
+      <!-- แผงอาวุธด้านล่างกลาง: ปืน 3 กระบอก + กระสุน 4 ชนิด -->
+      <section class="weapons-panel">
+        <div class="guns-row">
+          <div class="gun" id="gunPort">
+            <div class="gun-head"><kbd>Q</kbd><span>ปืนกราบซ้าย</span><em>READY</em></div>
+            <div class="gun-bar"><i id="gunPortFill"></i></div>
+          </div>
+          <div class="gun gun--bow" id="gunBow">
+            <div class="gun-head"><kbd>SPACE</kbd><span>ปืนหัวเรือ</span><em>READY</em></div>
+            <div class="gun-bar"><i id="gunBowFill"></i></div>
+          </div>
+          <div class="gun" id="gunStar">
+            <div class="gun-head"><kbd>E</kbd><span>ปืนกราบขวา</span><em>READY</em></div>
+            <div class="gun-bar"><i id="gunStarFill"></i></div>
+          </div>
+        </div>
+        <div class="ammo-row" id="ammoRow"></div>
+      </section>
+
+      <!-- การ์ดปุ่มลัดด้านขวาล่าง -->
+      <aside class="hints-card" id="hintsCard">
+        <div class="hints-head"><span>คีย์ลัด</span><small>CONTROLS</small></div>
+        <div class="hints-grid">
+          <div><kbd>A</kbd><kbd>D</kbd><span>เลี้ยวซ้าย/ขวา</span></div>
+          <div><kbd>W</kbd><kbd>S</kbd><span>เร่ง/ผ่อน</span></div>
+          <div><kbd>Q</kbd><kbd>E</kbd><span>ปืนกราบซ้าย/ขวาของเรือ</span></div>
+          <div><kbd>SPACE</kbd><span>ปืนหัวเรือ</span></div>
+          <div><kbd>SHIFT</kbd><span>Boost หลบ/กลับลำ</span></div>
+          <div><kbd>1</kbd>–<kbd>4</kbd><span>เปลี่ยนกระสุน</span></div>
+          <div><kbd>F</kbd><span>สกิลพิเศษ</span></div>
+          <div><kbd>P</kbd><kbd>M</kbd><span>พัก / เสียง</span></div>
+        </div>
+        <div class="hints-foot">กด Q / E / Space ค้าง = ชาร์จกระสุน<br>ปล่อยตอนแสง <b>PING!</b> = PERFECT<br>คลิกซ้ายค้างแล้วลาก = หมุนกล้อง · ล้อเมาส์ = ซูม</div>
+      </aside>
+    </div>
+
+    <!-- ── 世界座標 UI: บับเบิลอารมณ์ + ตัวเลขลอย ────────────── -->
+    <div class="world-ui" id="bubbleLayer" aria-hidden="true"></div>
+    <div class="world-ui float-layer" id="floatLayer" aria-hidden="true"></div>
+
+    <!-- ── ไอคอนปุ่มลัดจาง ๆ ติดเรือผู้เล่น: Q (กราบซ้าย) · E (กราบขวา) · SPACE (หัวเรือ) ── -->
+    <div class="ship-hints" id="shipHints" aria-hidden="true">
+      <div class="ship-hint ship-hint--port" id="shPort">
+        <i class="sh-stem"></i><i class="sh-pin"></i><kbd class="sh-key">Q</kbd>
+      </div>
+      <div class="ship-hint ship-hint--star" id="shStar">
+        <i class="sh-stem"></i><i class="sh-pin"></i><kbd class="sh-key">E</kbd>
+      </div>
+      <div class="ship-hint ship-hint--bow" id="shBow">
+        <i class="sh-stem"></i><i class="sh-pin"></i><kbd class="sh-key">SPACE</kbd>
+      </div>
+    </div>
+
+    <!-- ลูกศรพรีวิวจุดกระทบขณะชาร์จกระสุน (คล้ายง้างหนังยาง) -->
+    <div class="aim-arrows" id="aimArrows" aria-hidden="true">
+      <div class="aim-arrow" id="aimPort"><i class="aa-head"></i></div>
+      <div class="aim-arrow" id="aimStar"><i class="aa-head"></i></div>
+      <div class="aim-arrow" id="aimBow"><i class="aa-head"></i></div>
+    </div>
+
+    <!-- ประกาศกลางจอ -->
+    <div class="announce" id="announce" aria-hidden="true"><span id="announceText"></span></div>
+
+    <!-- นับถอยหลัง -->
+    <div class="countdown" id="countdown" aria-hidden="true">
+      <span class="countdown-num" id="countdownText">3</span>
+      <span class="countdown-sub" id="countdownSub">เตรียมปืนให้พร้อม!</span>
+    </div>
+
+    <!-- ── เมนูเลือกเรือ ──────────────────────────────────── -->
+    <section class="overlay menu" id="menu" aria-label="เลือกเรือและเริ่มการต่อสู้">
+      <div class="menu-inner">
+        <div class="menu-head">
+          <span class="menu-kicker"><i class="kicker-stripe"></i>1 VS 1 · CLOUD-SEA DEATHMATCH</span>
+          <h2 class="menu-title">เลือกเรือรบ<span class="menu-title-en">SKY DUEL</span></h2>
+          <p class="menu-lead">บังคับด้วยคีย์บอร์ด · ยิงปืนใหญ่สองกราบ · พุ่งชนด้วยหัวเรือ · หลบด้วย Boost<br>คู่ต่อสู้จะสุ่มมาจากอีกสองลำที่เหลือ — ต่างกันที่สไตล์ สกิล และภูมิคุ้มกันสถานะ</p>
+        </div>
+        <div class="ship-cards" id="shipCards"><!-- สร้างโดย main.js --></div>
+        <div class="menu-foot">
+          <div class="menu-hints">
+            <kbd>←</kbd><kbd>→</kbd> หรือ <kbd>1</kbd>–<kbd>3</kbd> เลือกเรือ
+            <span class="dot">·</span>
+            <kbd>Enter</kbd> เริ่มการต่อสู้
+            <span class="dot">·</span>
+            <span id="rivalPreview">คู่แข่ง: —</span>
+          </div>
+          <div class="menu-actions">
+            <button class="btn-ghost btn-mp" id="btnMp" type="button"><span>เล่นกับเพื่อน</span><small>LAN · ONLINE</small></button>
+            <button class="btn-primary" id="btnStart" type="button"><span>เริ่มการต่อสู้</span><small>ENTER</small></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── เล่นกับเพื่อน (PeerJS / WebRTC room code) ─────────── -->
+    <section class="overlay menu mp-overlay" id="mpScreen" hidden aria-label="เล่นกับเพื่อนแบบ LAN หรือออนไลน์">
+      <div class="menu-inner mp-inner">
+        <div class="menu-head">
+          <span class="menu-kicker"><i class="kicker-stripe"></i>2 PLAYERS · P2P · ROOM CODE</span>
+          <h2 class="menu-title">เล่นกับเพื่อน<span class="menu-title-en">SKY DUEL PVP</span></h2>
+          <p class="menu-lead">สร้างห้องแล้วบอก <b>รหัสห้อง</b> ให้เพื่อนที่เปิดเว็บนี้เหมือนกัน — อยู่ LAN เดียวกันยิ่งลื่น<br>ข้อมูลเกมวิ่งตรงระหว่างสองเครื่องผ่าน WebRTC (ไม่ผ่านเซิร์ฟเวอร์เกม) · ใช้ได้ทั้งในบ้านและต่างที่</p>
+        </div>
+
+        <!-- หน้าแรก: สร้างห้อง / เข้าร่วม -->
+        <div class="mp-view" id="mpHome">
+          <div class="mp-card">
+            <label class="mp-label" for="mpNick">ชื่อนักบินของคุณ</label>
+            <input class="mp-input" id="mpNick" maxlength="14" placeholder="PILOT" autocomplete="off" spellcheck="false">
+            <div class="mp-home-grid">
+              <div class="mp-option">
+                <h3>สร้างห้อง</h3>
+                <p>คุณเป็นเจ้าของห้อง — ระบบจะออกรหัสห้อง 4 ตัวให้ส่งให้เพื่อน</p>
+                <button class="btn-primary" id="btnMpCreate" type="button"><span>สร้างห้อง</span><small>HOST</small></button>
+              </div>
+              <div class="mp-option">
+                <h3>เข้าร่วมห้อง</h3>
+                <p>ใส่รหัสห้องที่เพื่อนส่งมา แล้วกดเข้าร่วม</p>
+                <div class="mp-join-row">
+                  <input class="mp-input mp-code-input" id="mpCodeInput" maxlength="6" placeholder="CODE" autocomplete="off" spellcheck="false" aria-label="รหัสห้อง">
+                  <button class="btn-ghost" id="btnMpJoin" type="button"><span>เข้าร่วม</span><small>JOIN</small></button>
+                </div>
+              </div>
+            </div>
+            <p class="mp-msg" id="mpMsg" role="status" aria-live="polite"></p>
+            <div class="mp-foot">
+              <button class="btn-ghost" id="btnMpBack" type="button"><span>กลับเมนูหลัก</span><small>ESC</small></button>
+            </div>
+          </div>
+        </div>
+
+        <!-- host: รอเพื่อนเข้าห้อง -->
+        <div class="mp-view" id="mpWait" hidden>
+          <div class="mp-card mp-card--wait">
+            <span class="mini-kicker">ROOM CODE · รหัสห้อง</span>
+            <div class="mp-code" id="mpCodeBig">----</div>
+            <button class="btn-ghost mp-copy" id="btnMpCopy" type="button"><span>คัดลอกรหัส</span><small>COPY</small></button>
+            <p class="mp-wait-status" id="mpWaitStatus">กำลังสร้างห้อง…</p>
+            <p class="mp-hint">เพื่อนในวง LAN เดียวกัน: เปิดเว็บนี้ → “เล่นกับเพื่อน” → ใส่รหัสห้องนี้ → เข้าร่วม<br>หรือแชร์ลิงก์หน้านี้ให้เพื่อนที่อยู่ต่างที่ก็เล่นด้วยกันได้</p>
+            <div class="mp-foot">
+              <button class="btn-ghost" id="btnMpCancel" type="button"><span>ยกเลิก</span><small>ESC</small></button>
+            </div>
+          </div>
+        </div>
+
+        <!-- lobby: ทั้งคู่เชื่อมต่อแล้ว เลือกเรือ + พร้อม -->
+        <div class="mp-view" id="mpLobby" hidden>
+          <div class="mp-players">
+            <div class="mp-player mp-player--you">
+              <div class="mp-player-top"><span class="mp-ptag">YOU</span><span class="mp-ready" id="mpYouReady">ยังไม่พร้อม</span></div>
+              <strong id="mpYouNick">PILOT</strong>
+              <em id="mpYouShip">Aeropostale</em>
+            </div>
+            <span class="mp-vs">VS</span>
+            <div class="mp-player mp-player--rival">
+              <div class="mp-player-top"><span class="mp-ptag mp-ptag--rival">RIVAL</span><span class="mp-ready" id="mpOppReady">ยังไม่พร้อม</span></div>
+              <strong id="mpOppNick">—</strong>
+              <em id="mpOppShip">—</em>
+            </div>
+          </div>
+          <div class="ship-cards mp-ship-cards" id="mpShipCards"><!-- สร้างโดย main.js --></div>
+          <div class="menu-foot">
+            <div class="menu-hints"><span id="mpLobbyHint">เลือกเรือของคุณ แล้วกด “พร้อม!” — เมื่อทั้งคู่พร้อม การต่อสู้จะเริ่มทันที</span></div>
+            <div class="menu-actions">
+              <button class="btn-ghost" id="btnMpLeave" type="button"><span>ออกจากห้อง</span><small>ESC</small></button>
+              <button class="btn-primary" id="btnMpReady" type="button"><span>พร้อม!</span><small>READY</small></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── พักเกม ─────────────────────────────────────────── -->
+    <section class="overlay overlay--mini" id="pauseScreen" hidden>
+      <div class="mini-card">
+        <span class="mini-kicker" id="pauseKicker">PAUSED</span>
+        <h2 id="pauseTitle">พักการต่อสู้</h2>
+        <p id="pauseDesc">กด <kbd>P</kbd> หรือ <kbd>ESC</kbd> เพื่อเล่นต่อ</p>
+        <button class="btn-ghost" id="btnQuitPause" type="button"><span id="btnQuitPauseLabel">กลับเมนูหลัก</span><small id="btnQuitPauseSmall">ออกจากรอบ</small></button>
+      </div>
+    </section>
+
+    <!-- ── ผลการต่อสู้ ────────────────────────────────────── -->
+    <section class="overlay overlay--mini" id="resultScreen" hidden>
+      <div class="result-card">
+        <span class="result-kicker" id="resultKicker">ROUND OVER</span>
+        <h2 class="result-title" id="resultTitle">VICTORY!</h2>
+        <p class="result-sub" id="resultSub">ส่งจดหมายถึงเป้าหมายสำเร็จ!</p>
+        <div class="result-stats" id="resultStats"></div>
+        <div class="result-actions">
+          <button class="btn-primary" id="btnRematch" type="button"><span>สู้ใหม่อีกครั้ง</span><small>ENTER</small></button>
+          <button class="btn-ghost" id="btnChangeShip" type="button"><span>เปลี่ยนเรือ</span><small>ESC</small></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── 開場幕布 ───────────────────────────────────────── -->
+    <div class="curtain" id="curtain" aria-hidden="true">
+      <div class="curtain-inner">
+        <span class="curtain-kicker">SKY POST · EST. 1887</span>
+        <span class="curtain-title">Air Mail</span>
+        <span class="curtain-sub">浮空邮船 · SKY DUEL</span>
+        <span class="curtain-stripe"></span>
+      </div>
+    </div>
+
+    <!-- WebGL 不可用 -->
+    <div class="fallback" id="fallback" hidden>
+      <div class="fallback-card">
+        <span class="fallback-kicker">AIR MAIL · SKY DUEL</span>
+        <h2>เมฆหมอกปกคลุมสนามรบ</h2>
+        <p>เบราว์เซอร์นี้ยังเปิดใช้ WebGL ไม่ได้ กรุณาลองใช้ Chrome, Edge, Firefox หรือ Safari เวอร์ชันใหม่ และเปิดใช้งาน hardware acceleration แล้วลองใหม่อีกครั้ง</p>
+      </div>
+    </div>
+  </main>
+
+  <noscript>
+    <div class="noscript-note">《Air Mail: Sky Duel》ต้องเปิดใช้งาน JavaScript เพื่อเล่นเกม</div>
+  </noscript>
+
+  <script src="js/core.js"></script>
+  <script src="js/shaders.js"></script>
+  <script src="js/ship.js"></script>
+  <script src="js/world.js"></script>
+  <script src="js/islands.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/vendor/peerjs.min.js"></script>
+  <script src="js/net.js"></script>
+  <script src="js/multiplayer.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>

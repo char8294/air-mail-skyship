@@ -1,0 +1,3519 @@
+/* ══════════════════════════════════════════════════════════════
+   Air Mail: Sky Duel · main.js
+   Renderer, camera, input, VFX, comic bubbles and HUD glue.
+   Game rules & AI live in js/game.js (pure simulation).
+   ══════════════════════════════════════════════════════════════ */
+(function () {
+  'use strict';
+
+  const AM = window.AM;
+  const { V, M, clamp, lerp, smoothstep, damp, hex, mixC, scaleC, rng, TAU, PI } = AM;
+  const C = hex;
+  const $ = (id) => document.getElementById(id);
+
+  const app = $('app');
+  const canvas = $('scene');
+
+  function showFallback(err) {
+    if (err) console.error('[Air Mail]', err);
+    const fb = $('fallback');
+    if (fb) fb.hidden = false;
+    app.classList.remove('is-loading');
+  }
+
+  /* ── WebGL ──────────────────────────────────────────────── */
+
+  let gl = null;
+  try {
+    const attrs = { antialias: true, alpha: false, depth: true, stencil: false, powerPreference: 'high-performance' };
+    gl = canvas.getContext('webgl', attrs) || canvas.getContext('experimental-webgl', attrs);
+  } catch (e) { gl = null; }
+  if (!gl) { showFallback('WebGL 不可用'); return; }
+
+  const G = AM.Game;
+  const SHIP_SCALE = G.SHIP_SCALE;
+  const FLIGHT_Y = G.FLIGHT_Y;
+  const ARENA_R = G.ARENA_R;
+
+  // ไฟประภาคารรอบขอบแผนที่ (บอกเขตสนามที่กว้างขึ้น ~1.5 เท่า)
+  const ARENA_BEACONS = 28;
+  const BEACON_BODY = C('#7c4a3c');
+  const BEACON_GLOW = C('#ffb45e');
+  const beaconRing = [];
+  for (let bi = 0; bi < ARENA_BEACONS; bi++) {
+    const ba = (bi / ARENA_BEACONS) * TAU;
+    beaconRing.push({ x: Math.sin(ba) * (ARENA_R + 1.0), z: Math.cos(ba) * (ARENA_R + 1.0), ry: -ba, phase: bi * 1.73 });
+  }
+
+  /* ── World constants (same golden-hour palette as Air Mail) ─ */
+
+  const FOG_DENSITY = 0.0040;
+  const EXPOSURE = 1.03;
+  const SUN_DIR = V.norm([-0.728, 0.060, -0.682]);
+  const SUN_RIGHT = V.norm(V.cross(SUN_DIR, [0, 1, 0]));
+  const SUN_UP = V.norm(V.cross(SUN_RIGHT, SUN_DIR));
+  const SUN_RADIUS = 0.068;
+
+  const KEY_DIR = V.norm([-0.34, 0.76, 0.55]);
+  const KEY_COLOR = scaleC(C('#ffd2a2'), 1.14);
+  const SUN_COLOR = scaleC(C('#ff8d4c'), 0.5);
+  const AMB_SKY = scaleC(C('#7f72d6'), 0.38);
+  const AMB_GROUND = scaleC(C('#c98261'), 0.30);
+  const FILL_COLOR = scaleC(C('#b9a8ff'), 0.24);
+  const FOG_WARM = C('#e68352');
+  const FOG_COOL = C('#8a5fae');
+
+  const SKY = {
+    zenith: C('#110a2a'), upper: C('#251848'), mid: C('#4e2e79'),
+    horCool: C('#9f5195'), horWarm: C('#de6c3e'), seaCool: C('#593d80'), seaWarm: C('#c96f4d'),
+    sunCore: C('#fff1cf'), sunMid: C('#ff841b'), sunEdge: C('#f0491f'),
+    cloudLitWarm: C('#ffae68'), cloudLitCool: C('#cf8aa6'), cloudShade: C('#422e70')
+  };
+
+  const WIND = [-0.55, 0.68, 0.25]; // visual wind for steam puffs
+
+  const AMMO_VIS = [
+    { color: C('#fff0d6'), glow: 0.45, glowCol: scaleC(C('#ffd9a0'), 1.0), size: 0.26 },
+    { color: C('#ff8c3a'), glow: 1.9, glowCol: scaleC(C('#ff7a2a'), 1.5), size: 0.27 },
+    { color: C('#8d63df'), glow: 1.0, glowCol: scaleC(C('#9165ee'), 1.15), size: 0.27 },
+    { color: C('#8cecff'), glow: 2.0, glowCol: scaleC(C('#70e4ff'), 1.45), size: 0.25 }
+  ];
+
+  /* ── DOM cache ──────────────────────────────────────────── */
+
+  const dom = {
+    sunBloom: $('sunBloom'), windLayer: $('windLayer'), fxBoost: $('fxBoost'), fxHit: $('fxHit'), fxLow: $('fxLow'),
+    brand: $('brand'), btnMute: $('btnMute'), hud: $('hud'),
+    hudPName: $('hudPName'), hudPSub: $('hudPSub'), hudPHp: $('hudPHp'), hudPHpTxt: $('hudPHpTxt'), hudPStatus: $('hudPStatus'),
+    hudEName: $('hudEName'), hudESub: $('hudESub'), hudEHp: $('hudEHp'), hudEHpTxt: $('hudEHpTxt'), hudEStatus: $('hudEStatus'),
+    hudTimer: $('hudTimer'), hpP: document.querySelector('.hp-bar--player'), hpE: document.querySelector('.hp-bar--enemy'),
+    boostBar: $('boostBar'), boostFill: $('boostFill'), boostState: $('boostState'), boostSub: $('boostSub'),
+    skillBtn: $('skillBtn'), skillGlyph: $('skillGlyph'), skillName: $('skillName'), skillState: $('skillState'), skillTh: $('skillTh'),
+    passiveLine: $('passiveLine'),
+    gunPort: $('gunPort'), gunBow: $('gunBow'), gunStar: $('gunStar'),
+    gunPortFill: $('gunPortFill'), gunBowFill: $('gunBowFill'), gunStarFill: $('gunStarFill'),
+    ammoRow: $('ammoRow'), hintsCard: $('hintsCard'),
+    bubbleLayer: $('bubbleLayer'), floatLayer: $('floatLayer'),
+    announce: $('announce'), announceText: $('announceText'),
+    countdown: $('countdown'), countdownText: $('countdownText'), countdownSub: $('countdownSub'),
+    menu: $('menu'), shipCards: $('shipCards'), rivalPreview: $('rivalPreview'), btnStart: $('btnStart'),
+    pauseScreen: $('pauseScreen'), btnQuitPause: $('btnQuitPause'),
+    pauseKicker: $('pauseKicker'), pauseTitle: $('pauseTitle'), pauseDesc: $('pauseDesc'),
+    btnQuitPauseLabel: $('btnQuitPauseLabel'), btnQuitPauseSmall: $('btnQuitPauseSmall'),
+    resultScreen: $('resultScreen'), resultKicker: $('resultKicker'), resultTitle: $('resultTitle'), resultSub: $('resultSub'),
+    resultStats: $('resultStats'), btnRematch: $('btnRematch'), btnChangeShip: $('btnChangeShip'), curtain: $('curtain'),
+    shipHints: $('shipHints'), shPort: $('shPort'), shStar: $('shStar'), shBow: $('shBow'),
+    aimArrows: $('aimArrows'), aimPort: $('aimPort'), aimStar: $('aimStar'), aimBow: $('aimBow'),
+    // multiplayer UI
+    btnMp: $('btnMp'), mpScreen: $('mpScreen'), mpHome: $('mpHome'), mpWait: $('mpWait'), mpLobby: $('mpLobby'),
+    mpNick: $('mpNick'), mpCodeInput: $('mpCodeInput'), mpMsg: $('mpMsg'),
+    btnMpBack: $('btnMpBack'), btnMpCreate: $('btnMpCreate'), btnMpJoin: $('btnMpJoin'),
+    mpCodeBig: $('mpCodeBig'), btnMpCopy: $('btnMpCopy'), mpWaitStatus: $('mpWaitStatus'), btnMpCancel: $('btnMpCancel'),
+    mpShipCards: $('mpShipCards'), mpYouNick: $('mpYouNick'), mpYouShip: $('mpYouShip'), mpYouReady: $('mpYouReady'),
+    mpOppNick: $('mpOppNick'), mpOppShip: $('mpOppShip'), mpOppReady: $('mpOppReady'),
+    mpLobbyHint: $('mpLobbyHint'), btnMpLeave: $('btnMpLeave'), btnMpReady: $('btnMpReady')
+  };
+  const gunUI = {
+    port: { box: dom.gunPort, fill: dom.gunPortFill, state: dom.gunPort.querySelector('.gun-head em') },
+    bow: { box: dom.gunBow, fill: dom.gunBowFill, state: dom.gunBow.querySelector('.gun-head em') },
+    star: { box: dom.gunStar, fill: dom.gunStarFill, state: dom.gunStar.querySelector('.gun-head em') }
+  };
+
+  /* ── In-world key hints attached to the player's ship ───── */
+
+  let hintSafeDirty = true;
+  let hintSafe = { top: 86, bottom: 600, left: 8, right: 800 };
+  const HINT_SPECS = [
+    { key: 'port', anchor: [0.6, 2.6, -3.4], fallback: [-1, 0.2] },
+    { key: 'star', anchor: [0.6, 2.6, 3.4], fallback: [1, 0.2] },
+    { key: 'bow', anchor: [11.6, 3.4, 0], fallback: [0.2, -1] }
+  ];
+  const hintUI = {};
+  (function setupHintUI() {
+    const map = { port: dom.shPort, star: dom.shStar, bow: dom.shBow };
+    for (const k of Object.keys(map)) {
+      const root = map[k];
+      hintUI[k] = {
+        root, key: root.querySelector('.sh-key'), pin: root.querySelector('.sh-pin'), stem: root.querySelector('.sh-stem'),
+        lastCls: '', measured: false, cw: 26, ch: 22
+      };
+    }
+  })();
+  function invalidateHints() {
+    for (const k of Object.keys(hintUI)) { hintUI[k].lastCls = ''; hintUI[k].measured = false; }
+  }
+
+  // ลูกศรพรีวิวจุดกระทบขณะชาร์จ (port/star/bow) + ข้อมูลพรีวิวสำหรับ glow
+  const aimUI = {
+    port: { el: dom.aimPort || null, cls: '', on: false },
+    star: { el: dom.aimStar || null, cls: '', on: false },
+    bow: { el: dom.aimBow || null, cls: '', on: false }
+  };
+  const aimPreviews = { port: null, star: null, bow: null };
+
+  function updateAimUI() {
+    const p = sim && sim.ships[0];
+    const active = phase === 'fight' && p && p.alive && !p.gone && p.charge && shipMatrices[0] && state.viewProj;
+    const keys = ['port', 'star', 'bow'];
+    for (let ki = 0; ki < keys.length; ki++) {
+      const key = keys[ki], ui = aimUI[key];
+      const c = active ? p.charge[key] : null;
+      if (!ui.el) continue;
+      if (!c || !c.active) {
+        aimPreviews[key] = null;
+        if (ui.on) { ui.on = false; ui.cls = ''; ui.el.className = 'aim-arrow'; }
+        continue;
+      }
+      const side = key === 'port' ? -1 : key === 'star' ? 1 : 0;
+      const pv = G.predictShot(p, key, side, c.t, sim.ships[1]);
+      aimPreviews[key] = pv;
+      const sp = projectWorld(pv.x, pv.y + 0.1, pv.z);
+      const pts = pv.pts, pn = pts.length;
+      const prev = pn >= 9 ? projectWorld(pts[pn - 9], pts[pn - 8] + 0.1, pts[pn - 7]) : null;
+      if (!sp || !prev) { ui.el.className = 'aim-arrow'; ui.on = false; ui.cls = 'aim-arrow'; continue; }
+      let ang = Math.atan2(sp.y - prev.y, sp.x - prev.x);
+      if (!isFinite(ang)) ang = 0;
+      // ถ้าจุดกระทบอยู่นอกจอ ให้ปักหัวลูกศรไว้ที่ขอบจอแทน (ยังชี้ทิศทางเดิม)
+      const pad = 20;
+      const ax = clamp(sp.x, pad, Math.max(pad, state.width - pad));
+      const ay = clamp(sp.y, pad, Math.max(pad, state.height - pad));
+      ui.el.style.transform = 'translate3d(' + ax.toFixed(1) + 'px,' + ay.toFixed(1) + 'px,0) rotate(' + ang.toFixed(3) + 'rad)';
+      const cls = 'aim-arrow is-on' + (pv.inWindow ? ' is-perfect' : '');
+      if (cls !== ui.cls) { ui.cls = cls; ui.el.className = cls; }
+      ui.on = true;
+    }
+  }
+
+  function cancelPlayerCharge() {
+    if (sim && sim.cancelCharge && sim.ships && sim.ships[0]) sim.cancelCharge(sim.ships[0]);
+    for (const k of ['port', 'star', 'bow']) {
+      const ui = aimUI[k];
+      aimPreviews[k] = null;
+      if (ui.el && ui.on) { ui.on = false; ui.cls = ''; ui.el.className = 'aim-arrow'; }
+    }
+  }
+
+  // ระหว่างจังหวะ PERFECT (PING!) ให้ตัวเรือกระพริบแสงเป็นจังหวะ (0 = ไม่อยู่ในจังหวะ)
+  function perfectWindowPulse(t) {
+    const p = sim && sim.ships[0];
+    if (!p || !p.charge || phase !== 'fight' || !p.alive) return 0;
+    for (let k = 0; k < 3; k++) {
+      const key = k === 0 ? 'port' : k === 1 ? 'star' : 'bow';
+      const c = p.charge[key];
+      if (!c.active) continue;
+      const pr = G.CHARGE[key === 'bow' ? 'bow' : 'side'];
+      if (c.t >= pr.perfectStart && c.t <= pr.perfectEnd) return 0.58 + 0.42 * Math.sin(t * 78);
+    }
+    return 0;
+  }
+
+  /* ── Renderer state ─────────────────────────────────────── */
+
+  let P, world, islands, textures;
+  let skyBuf, planeBuf, spriteBuf, spriteBufData, glowBuf, glowBufData, fxBuf;
+  const spriteCap = 840, glowCap = 200;
+  const spriteItems = [], glowItems = [], motes = [];
+  const state = {
+    width: 1, height: 1, dpr: 1, aspect: 1, t: 0,
+    eye: [0, 20, 34], fwd: [0, 0, -1], right: [1, 0, 0], up: [0, 1, 0],
+    viewProj: null, tanHalf: Math.tan(22 * PI / 180), camDist: 34
+  };
+
+  const cam = {
+    yaw: 0.52, pitch: 0.24, dist: 34.5, tx: 0, ty: 9.3, tz: 0,
+    yawOff: 0, pitchOff: 0, zoom: 1, shake: 0, fovKick: 0
+  };
+
+  /* ── Game runtime state ─────────────────────────────────── */
+
+  let sim = null;
+  let phase = 'menu';
+  let phaseBeforePause = 'fight';
+  let selectedClass = 'mail';
+  let rivalClass = 'bulwark';
+  let debugAuto = false;
+
+  const shipCache = {};      // per lookKey visuals
+  const extrasCache = {};    // per extras kind mesh
+  let playerVisual = null, enemyVisual = null, playerExtras = null, enemyExtras = null;
+  let extraKindFor = { mail: 'mail', bulwark: 'ram', tempest: 'guns' };
+  const shipMatrices = [M.ident(), M.ident()];
+  const shipLooks = [G.LOOKS.mail, G.LOOKS.corsair];
+
+  // timers
+  let countdownT = 0, lastCountNum = -1, roundOverT = 0, resultShown = false;
+  let hitstop = 0, slowmoT = 0;
+  let playerHitFlash = 0;
+  let announceUntil = 0;
+  let lastHudCache = {};
+
+  // input
+  const keys = { left: false, right: false, up: false, down: false, q: false, e: false, space: false };
+  const pending = { boost: false, skill: false, ammo: -1 };
+
+  // ── Multiplayer (PeerJS/WebRTC, host-authoritative) ──────
+  const MP_SNAP_HZ = 30;
+  const mp = {
+    room: null,
+    active: false,       // อยู่ในห้อง (waiting / lobby / match)
+    busy: false,         // กำลังสร้าง/กำลังเชื่อมต่อ
+    role: null,          // 'host' | 'guest'
+    code: '',
+    nick: '',
+    oppNick: '',
+    myClass: 'mail',
+    oppClass: 'bulwark',
+    myReady: false,
+    oppReady: false,
+    inMatch: false,
+    view: 'home',        // home | wait | lobby (หน้าจอใน mpScreen)
+    guestInput: { steer: 0, throttle: 0, firePort: false, fireStar: false, fireBow: false, boost: false, skill: false, ammo: -1 },
+    lastInputAt: -99,
+    snapAcc: 0,
+    eventQueue: [],
+    chargeHold: { port: false, star: false, bow: false },
+    chargeLock: { port: false, star: false, bow: false },
+    confirmOpen: false,
+    rematchPending: false,
+    lobbyNotice: '',
+    startTimer: null,
+    snapCount: 0,
+    recvCount: 0,
+    pingAcc: 0,
+    lastHeardAt: 0,
+    debugKillIdx: -1
+  };
+  function mpIsLobbyLike() { return phase === 'menu' || phase === 'mp'; }
+
+  // particles & VFX
+  const smoke = [], sparks = [], debris = [], floaters = [];
+  const funnelAcc = [0, 0, 0, 0];
+  const wakeAcc = [0, 0, 0, 0];
+  const burnAcc = [0, 0], damageAcc = [0, 0], sinkAcc = [0, 0], slowAcc = [0, 0];
+  let ventTimer = 2.8, rndFx = rng(90210);
+
+  /* ── Textures & buffers ─────────────────────────────────── */
+
+  function createGLTexture(cv, opts) {
+    opts = opts || {};
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+    const wrap = opts.repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    if (opts.mipmap !== false) {
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    } else {
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    }
+    return tex;
+  }
+
+  function makeFullscreenBuffer() {
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    return buf;
+  }
+  function makePlaneBuffer() {
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, -1, 1, 0, 1, -1, 0, 1]), gl.STATIC_DRAW);
+    return buf;
+  }
+
+  function resize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const maxPixels = 2.8e6;
+    if (w * h * dpr * dpr > maxPixels) dpr = Math.sqrt(maxPixels / (w * h));
+    state.width = w; state.height = h; state.dpr = dpr;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    state.aspect = w / h;
+    hintSafeDirty = true;
+    invalidateHints();
+  }
+
+  /* ── World building (islands, clouds, wreck) ────────────── */
+
+  function faceOrigin(az) { return Math.atan2(Math.cos(az), -Math.sin(az)); }
+
+  function buildWorld() {
+    P = AM.Shaders.create(gl);
+    skyBuf = makeFullscreenBuffer();
+    planeBuf = makePlaneBuffer();
+    spriteBufData = new Float32Array(spriteCap * 72);
+    glowBufData = new Float32Array(glowCap * 72);
+    spriteBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, spriteBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, spriteBufData.byteLength, gl.DYNAMIC_DRAW);
+    glowBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, glowBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, glowBufData.byteLength, gl.DYNAMIC_DRAW);
+    fxBuf = gl.createBuffer();
+
+    textures = {
+      puff: createGLTexture(AM.makePuffAtlasCanvas(), { mipmap: true }),
+      glow: createGLTexture(AM.makeGlowCanvas(), { mipmap: true }),
+      cloud: createGLTexture(AM.makeCloudSeaCanvas(), { repeat: true, mipmap: true })
+    };
+
+    world = AM.createWorld(gl);
+
+    const defs = [];
+    const addDef = (o) => defs.push(o);
+    addDef({ name: 'hero', style: 'hero', R: 10.2, seed: 7, segs: 11, waterfall: 0.8, pos: [2.2, 5.9, -57.5], bobAmp: 0.4, bobSpeed: 0.26, phase: 0.4 });
+    addDef({ name: 'arch', style: 'arch', R: 9.1, seed: 21, segs: 10, pos: [-2.8, 5.2, 63.0], bobAmp: 0.42, bobSpeed: 0.23, phase: 2.2 });
+    addDef({ name: 'windmill', style: 'windmill', R: 8.4, seed: 33, segs: 10, pos: [56.4, 4.8, 30.2], bobAmp: 0.38, bobSpeed: 0.25, phase: 4.1 });
+    const farDefs = [
+      { az: 4.05, r: 126, R: 15, y: 2.2, seed: 51 }, { az: 3.30, r: 146, R: 19, y: 3.8, seed: 52 },
+      { az: 2.42, r: 122, R: 12, y: 3.2, seed: 53 }, { az: 5.42, r: 130, R: 14, y: 4.0, seed: 54 },
+      { az: 0.95, r: 124, R: 15, y: 3.0, seed: 55 }, { az: -0.55, r: 132, R: 16, y: 4.2, seed: 56 },
+      { az: 1.85, r: 142, R: 18, y: 2.0, seed: 57 }, { az: 5.98, r: 124, R: 13, y: 5.2, seed: 58 }
+    ];
+    farDefs.forEach((f, i) => {
+      addDef({
+        name: 'far' + i, style: 'far', R: f.R, seed: f.seed, segs: 9,
+        pos: [Math.sin(f.az) * f.r, f.y, Math.cos(f.az) * f.r],
+        rotY: faceOrigin(f.az) + (i % 2 ? 0.4 : -0.3),
+        bobAmp: 0.22, bobSpeed: 0.1 + (i % 3) * 0.03, phase: i * 1.3, far: true
+      });
+    });
+    islands = defs.map((d) => {
+      const isl = AM.buildIsland(gl, d);
+      const az = Math.atan2(d.pos[0], d.pos[2]);
+      isl.name = d.name; isl.pos = d.pos;
+      isl.rotY = d.rotY !== undefined ? d.rotY : faceOrigin(az);
+      isl.bobAmp = d.bobAmp; isl.bobSpeed = d.bobSpeed; isl.phase = d.phase; isl.far = !!d.far;
+      isl._model = M.ident();
+      return isl;
+    });
+
+    const mr = rng(7719);
+    for (let i = 0; i < 16; i++) {
+      motes.push({
+        ang: mr() * TAU, rad: 6 + mr() * 12, y: 2.0 + mr() * 10,
+        speed: (0.012 + mr() * 0.026) * (i % 2 ? 1 : -1),
+        bob: 0.3 + mr() * 0.7, bobPhase: mr() * TAU, bobSpeed: 0.35 + mr() * 0.5,
+        size: 0.12 + mr() * 0.18, alpha: 0.22 + mr() * 0.26,
+        twinkle: 0.4 + mr() * 1.2, phase: mr() * TAU,
+        color: mixC(C('#ffcf88'), C('#ffedc9'), mr())
+      });
+    }
+
+    dom.sunBloom.style.left = '0px';
+    dom.sunBloom.style.top = '0px';
+  }
+
+  /* ── Ships visuals (cached per look) ────────────────────── */
+
+  function getShipVisual(lookKey) {
+    if (!shipCache[lookKey]) shipCache[lookKey] = AM.createShip(gl, { look: G.LOOKS[lookKey] });
+    return shipCache[lookKey];
+  }
+  function getExtras(kind) {
+    if (!kind || kind === 'mail') return null;
+    if (!(kind in extrasCache)) extrasCache[kind] = AM.buildExtras(gl, kind);
+    return extrasCache[kind];
+  }
+  function lookKeyFor(ship) {
+    if (mp.active) return ship.classId;
+    return ship.side === 'enemy' ? 'corsair' : ship.classId;
+  }
+  function extrasFor(ship) {
+    if (!mp.active && ship.side === 'enemy') return getExtras('corsair');
+    return getExtras(extraKindFor[ship.classId]);
+  }
+  function attachShipVisuals() {
+    const pKey = sim.ships[0].classId;
+    const eKey = mp.active ? sim.ships[1].classId : 'corsair';
+    playerVisual = getShipVisual(pKey);
+    enemyVisual = getShipVisual(eKey);
+    // เลือกเรือคลาสเดียวกันทั้งสองฝั่ง: ต้องแยกโมเดลไม่ให้แชร์สถานะความเสียหาย/ใบเรือ
+    if (enemyVisual === playerVisual) enemyVisual = AM.createShip(gl, { look: G.LOOKS[eKey] });
+    playerExtras = extrasFor(sim.ships[0]);
+    enemyExtras = extrasFor(sim.ships[1]);
+    sim.ships[0].visual = playerVisual;
+    sim.ships[1].visual = enemyVisual;
+    shipLooks[0] = G.LOOKS[sim.ships[0].classId];
+    shipLooks[1] = mp.active ? G.LOOKS[sim.ships[1].classId] : G.LOOKS.corsair;
+    AM.resetShip(playerVisual, gl);
+    AM.resetShip(enemyVisual, gl);
+  }
+
+  /* ── Menu ───────────────────────────────────────────────── */
+
+  function chooseRival() {
+    const others = G.CLASS_ORDER.filter((x) => x !== selectedClass);
+    rivalClass = others[Math.floor(Math.random() * others.length)];
+  }
+
+  function shipCardHTML(id, idx, activeId) {
+    const d = G.CLASSES[id];
+    const sel = activeId || selectedClass;
+    const stats = [['HP', 'hp'], ['ความเร็ว', 'speed'], ['ปืนใหญ่', 'guns'], ['พลังชน', 'ram'], ['คล่องตัว', 'turn']];
+    const bars = stats.map(([label, key]) => {
+      let pips = '';
+      for (let i = 1; i <= 5; i++) pips += '<i class="' + (i <= d.bars[key] ? 'on' : '') + '"></i>';
+      return '<div class="sc-stat"><b>' + label + '</b><span class="sc-pips">' + pips + '</span></div>';
+    }).join('');
+    const imm = G.STATUS_INFO[d.immunity] ? G.STATUS_INFO[d.immunity].name : d.immunity;
+    return (
+      '<button type="button" class="ship-card ship-card--' + id + (id === sel ? ' is-selected' : '') + '" data-class="' + id + '" aria-pressed="' + (id === sel) + '">' +
+        '<span class="sc-check">' + (id === sel ? '✓' : (idx + 1)) + '</span>' +
+        '<div class="sc-head"><span class="sc-emblem">' + d.glyph + '</span>' +
+          '<div class="sc-titles"><div class="sc-name">' + d.name + '</div><div class="sc-en">' + d.en + '</div><div class="sc-th">' + d.th + '</div></div></div>' +
+        '<div class="sc-stats">' + bars + '</div>' +
+        '<div class="sc-tag">' + d.tag + '</div>' +
+        '<div class="sc-block"><span class="sc-label">PASSIVE · ความสามารถติดตัว</span><span>' + d.passiveText + '</span></div>' +
+        '<div class="sc-block sc-skill">' +
+          '<div class="sc-skill-head"><b>F · ' + d.skillName + '</b><span>' + d.skillTh + '</span><span class="sc-immunity">กัน ' + imm + '</span></div>' +
+          '<small>' + d.skillDesc + '</small>' +
+        '</div>' +
+      '</button>'
+    );
+  }
+
+  function renderMenuCards() {
+    dom.shipCards.innerHTML = G.CLASS_ORDER.map((id, i) => shipCardHTML(id, i)).join('');
+    dom.shipCards.querySelectorAll('.ship-card').forEach((el) => {
+      el.addEventListener('click', () => {
+        AM.Audio.unlock();
+        selectClass(el.getAttribute('data-class'));
+      });
+    });
+    const rd = G.CLASSES[rivalClass];
+    if (dom.rivalPreview) dom.rivalPreview.textContent = 'คู่แข่ง: Corsair ' + rd.name + ' (' + rd.en + ')';
+  }
+
+  function selectClass(id, silent) {
+    if (!G.CLASSES[id] || id === selectedClass) return;
+    selectedClass = id;
+    chooseRival();
+    renderMenuCards();
+    if (phase === 'menu') {
+      sim.reset(selectedClass, rivalClass);
+      attachShipVisuals();
+      clearWorldFx();
+    }
+    if (!silent) AM.Audio.play.ui();
+  }
+
+  function cycleClass(dir) {
+    const i = G.CLASS_ORDER.indexOf(selectedClass);
+    selectClass(G.CLASS_ORDER[(i + dir + G.CLASS_ORDER.length) % G.CLASS_ORDER.length]);
+  }
+
+  function selectClassByIndex(idx) {
+    if (idx >= 0 && idx < G.CLASS_ORDER.length) selectClass(G.CLASS_ORDER[idx]);
+  }
+
+  /* ── Phase / flow ───────────────────────────────────────── */
+
+  function setPhase(p) {
+    phase = p;
+    app.classList.remove('phase-menu', 'phase-mp', 'phase-countdown', 'phase-fight', 'phase-roundOver', 'phase-result', 'phase-paused');
+    app.classList.add('phase-' + p);
+    dom.hud.setAttribute('aria-hidden', (p === 'menu' || p === 'mp') ? 'true' : 'false');
+    hintSafeDirty = true;
+    if (p !== 'fight' && p !== 'countdown' && p !== 'roundOver') dom.shipHints.classList.remove('is-visible');
+  }
+
+  function clearWorldFx() {
+    smoke.length = 0; sparks.length = 0; debris.length = 0;
+    while (dom.floatLayer.firstChild) dom.floatLayer.removeChild(dom.floatLayer.firstChild);
+    floaters.length = 0;
+    for (const b of bubbles) {
+      if (!b) continue;
+      b.active = false; b.until = 0; b.el.classList.remove('is-visible');
+    }
+    bubbleTimes.length = 0;
+    scheduled.length = 0;
+    for (let i = 0; i < funnelAcc.length; i++) funnelAcc[i] = 0;
+    for (let i = 0; i < wakeAcc.length; i++) wakeAcc[i] = 0;
+    for (let i = 0; i < 2; i++) { burnAcc[i] = 0; damageAcc[i] = 0; sinkAcc[i] = 0; slowAcc[i] = 0; }
+    playerHitFlash = 0; dom.fxHit.style.opacity = 0;
+    announceUntil = 0; dom.announce.classList.remove('is-visible');
+    cam.shake = 0; hitstop = 0; slowmoT = 0;
+    dom.countdown.classList.remove('is-visible');
+  }
+
+  function configureHudForMatch() {
+    const p = sim.ships[0], e = sim.ships[1];
+    dom.hudPName.textContent = p.def.name;
+    dom.hudPSub.textContent = p.def.en;
+    dom.hudEName.textContent = e.def.name;
+    dom.hudESub.textContent = mp.active ? ((mp.oppNick || 'RIVAL') + ' · ' + e.def.en) : ('CORSAIR · ' + e.def.en);
+    dom.skillName.textContent = p.def.skillName;
+    dom.skillTh.textContent = p.def.skillTh;
+    dom.passiveLine.textContent = p.def.passiveText;
+    dom.hudTimer.textContent = '0:00';
+    lastHudCache = {};
+    prevGunReady = [true, true, true];
+    lastStatusHtml = ['', ''];
+    prevAmmoActive = -1;
+  }
+
+  function goToMenu() {
+    blurFocus();
+    if (mp.room || mp.active) mpCloseRoom();
+    mp.inMatch = false; mp.confirmOpen = false; mp.busy = false;
+    clearWorldFx();
+    resetPauseCopy();
+    dom.pauseScreen.hidden = true;
+    dom.mpScreen.hidden = true;
+    dom.menu.hidden = false;
+    dom.resultScreen.hidden = true;
+    dom.menu.style.display = '';
+    selectRivalIfNeeded();
+    sim.reset(selectedClass, rivalClass);
+    attachShipVisuals();
+    cam.yawOff = 0; cam.pitchOff = 0; cam.zoom = 1;
+    countdownT = 0; resultShown = false; roundOverT = 0;
+    renderMenuCards();
+    setPhase('menu');
+    AM.Audio.play.ui();
+  }
+
+  function selectRivalIfNeeded() {
+    if (!rivalClass || rivalClass === selectedClass) chooseRival();
+  }
+
+  function startMatch(forcedRival) {
+    blurFocus();
+    AM.Audio.unlock();
+    if (forcedRival && G.CLASSES[forcedRival] && forcedRival !== selectedClass) rivalClass = forcedRival;
+    selectRivalIfNeeded();
+    clearWorldFx();
+    sim.reset(selectedClass, rivalClass);
+    attachShipVisuals();
+    configureHudForMatch();
+    cam.yawOff = 0; cam.pitchOff = 0; cam.zoom = 1;
+    keys.left = keys.right = keys.up = keys.down = keys.q = keys.e = keys.space = false;
+    pending.boost = false; pending.skill = false; pending.ammo = -1;
+    dom.menu.hidden = true;
+    dom.pauseScreen.hidden = true;
+    dom.resultScreen.hidden = true;
+    dom.announce.classList.remove('is-visible');
+    announceUntil = 0;
+    lastCountNum = -1; countdownT = 3.7; roundOverT = 0; resultShown = false;
+    dom.countdown.classList.remove('is-visible');
+    setPhase('countdown');
+    AM.Audio.play.ui();
+  }
+
+  function blurFocus() {
+    const ae = document.activeElement;
+    if (ae && ae !== document.body && typeof ae.blur === 'function') { try { ae.blur(); } catch (e) { /* ignore */ } }
+  }
+  function resetPauseCopy() {
+    dom.pauseKicker.textContent = 'PAUSED';
+    dom.pauseTitle.textContent = 'พักการต่อสู้';
+    dom.pauseDesc.innerHTML = 'กด <kbd>P</kbd> หรือ <kbd>ESC</kbd> เพื่อเล่นต่อ';
+    dom.btnQuitPauseLabel.textContent = 'กลับเมนูหลัก';
+    dom.btnQuitPauseSmall.textContent = 'ออกจากรอบ';
+  }
+  function showMpLeaveConfirm() {
+    mp.confirmOpen = true;
+    dom.pauseKicker.textContent = 'ONLINE MATCH';
+    dom.pauseTitle.textContent = 'ออกจากห้อง?';
+    dom.pauseDesc.textContent = 'เกมยังเดินต่ออยู่ — ถ้าออกตอนนี้จะถือว่ายอมแพ้รอบนี้ แล้วกลับไปห้องรอพร้อมเพื่อน';
+    dom.btnQuitPauseLabel.textContent = 'ออกจากการต่อสู้';
+    dom.btnQuitPauseSmall.textContent = 'FORFEIT';
+    dom.pauseScreen.hidden = false;
+    AM.Audio.play.ui();
+  }
+  function hideMpLeaveConfirm() {
+    mp.confirmOpen = false;
+    dom.pauseScreen.hidden = true;
+    resetPauseCopy();
+  }
+  function pauseGame() {
+    // โหมด multiplayer: พักเกมไม่ได้ (อีกฝ่ายยังเล่นอยู่) — เปิดแผงถามว่าออกจากการต่อสู้ไหมแทน
+    if (mp.inMatch) {
+      if (mp.confirmOpen) hideMpLeaveConfirm(); else showMpLeaveConfirm();
+      return;
+    }
+    if (phase !== 'fight' && phase !== 'countdown') return;
+    cancelPlayerCharge();
+    phaseBeforePause = phase;
+    resetPauseCopy();
+    setPhase('paused');
+    dom.pauseScreen.hidden = false;
+    AM.Audio.play.ui();
+  }
+  function resumeGame() {
+    if (phase !== 'paused') return;
+    dom.pauseScreen.hidden = true;
+    resetPauseCopy();
+    setPhase(phaseBeforePause);
+    AM.Audio.play.ui();
+  }
+
+  function showCountdownNumber(n) {
+    if (n > 0) {
+      dom.countdownText.textContent = String(n);
+      dom.countdownSub.textContent = n === 3 ? 'กดยิงค้างเพื่อชาร์จ · ปล่อยตอนแสง PING! = PERFECT' : n === 2 ? 'A / D เลี้ยว · Q ยิงกราบซ้าย · E ยิงกราบขวา' : 'Shift = Boost หลบหรือกลับลำ';
+      dom.countdown.classList.add('is-visible');
+      dom.countdownText.classList.remove('is-pop');
+      void dom.countdownText.offsetWidth;
+      dom.countdownText.classList.add('is-pop');
+      AM.Audio.play.count(n);
+    } else {
+      dom.countdownText.textContent = 'FIGHT!';
+      dom.countdownSub.textContent = 'ลุยได้!';
+      dom.countdown.classList.add('is-visible');
+      dom.countdownText.classList.remove('is-pop');
+      void dom.countdownText.offsetWidth;
+      dom.countdownText.classList.add('is-pop');
+      AM.Audio.play.count(0);
+      AM.Audio.play.fight();
+      announce('FIGHT!', 'gold', 1.2);
+      showBubble(0, pickLine('start'), 'attack', 2, 1.6);
+      showBubble(1, pickLine('start'), 'attack', 2, 1.6);
+      setPhase('fight');
+      setTimeout(() => { if (phase !== 'countdown') dom.countdown.classList.remove('is-visible'); }, 560);
+    }
+  }
+
+  /* ── Multiplayer flow: ห้อง PeerJS, lobby, host/guest sync ── */
+
+  function mpErrText(type) {
+    switch (type) {
+      case 'no-lib': return 'โหลด PeerJS ไม่สำเร็จ — ตรวจว่ามีไฟล์ js/vendor/peerjs.min.js และเปิดเกมผ่านเว็บ/เซิร์ฟเวอร์';
+      case 'bad-code': return 'รหัสห้องต้องมี 4 ตัวอักษร';
+      case 'not-found': case 'peer-unavailable': return 'ไม่พบห้องนี้ — ตรวจรหัสอีกครั้ง และให้เจ้าของห้องเปิดหน้าห้องค้างไว้';
+      case 'unavailable-id': case 'unavailable': return 'สร้างห้องไม่สำเร็จ ลองใหม่อีกครั้ง';
+      case 'network': case 'server-error': case 'socket-error': case 'socket-closed': case 'ssl-unavailable':
+        return 'เชื่อมต่อเซิร์ฟเวอร์จับคู่ไม่ได้ — ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่';
+      case 'conn-error': case 'webrtc':
+        return 'เชื่อมต่อกับคู่ต่อสู้ไม่สำเร็จ — ลองใหม่อีกครั้ง (ถ้าใช้ VPN/ไฟร์วอลล์เข้ม อาจบล็อก WebRTC)';
+      case 'browser-incompatible': return 'เบราว์เซอร์นี้ไม่รองรับ WebRTC — ลอง Chrome / Edge / Firefox รุ่นใหม่';
+      default: return 'เกิดข้อผิดพลาดในการเชื่อมต่อ (' + type + ') — ลองใหม่อีกครั้ง';
+    }
+  }
+
+  function mpRandomNick() {
+    return 'PILOT-' + Math.floor(10 + Math.random() * 90);
+  }
+  function mpLoadNick() {
+    let n = '';
+    try { n = localStorage.getItem('airmail_nick') || ''; } catch (e) { /* ignore */ }
+    return n || mpRandomNick();
+  }
+  function mpSaveNick(n) {
+    try { localStorage.setItem('airmail_nick', n); } catch (e) { /* ignore */ }
+  }
+  function mpSanitizeNick(n) {
+    n = String(n == null ? '' : n).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 14);
+    return n || mpRandomNick();
+  }
+
+  function mpShowView(view) {
+    mp.view = view;
+    dom.mpHome.hidden = view !== 'home';
+    dom.mpWait.hidden = view !== 'wait';
+    dom.mpLobby.hidden = view !== 'lobby';
+  }
+  function mpSetMsg(text, kind) {
+    dom.mpMsg.textContent = text || '';
+    dom.mpMsg.className = 'mp-msg' + (kind ? ' mp-msg--' + kind : '');
+  }
+
+  function mpEnsureClasses() {
+    if (!G.CLASSES[mp.myClass]) mp.myClass = 'mail';
+    if (!G.CLASSES[mp.oppClass]) mp.oppClass = mp.myClass === 'bulwark' ? 'mail' : 'bulwark';
+  }
+
+  function mpResetInputs() {
+    const gi = mp.guestInput;
+    gi.steer = 0; gi.throttle = 0;
+    gi.firePort = gi.fireStar = gi.fireBow = false;
+    gi.boost = false; gi.skill = false; gi.ammo = -1;
+    mp.chargeHold.port = mp.chargeHold.star = mp.chargeHold.bow = false;
+    mp.chargeLock.port = mp.chargeLock.star = mp.chargeLock.bow = false;
+    mp.lastInputAt = -99;
+  }
+
+  // ฉากฉายพื้นหลังในหน้า lobby (ทั้งสองเรือเป็นคลาสที่เลือกจริง ไม่ใช่ Corsair)
+  function mpStartAttract() {
+    if (mp.active) {
+      mpEnsureClasses();
+      sim.reset(mp.myClass, mp.oppClass);
+    } else {
+      sim.reset(selectedClass, rivalClass);
+    }
+    attachShipVisuals();
+    cam.yawOff = 0; cam.pitchOff = 0; cam.zoom = 1;
+    keys.left = keys.right = keys.up = keys.down = keys.q = keys.e = keys.space = false;
+    pending.boost = false; pending.skill = false; pending.ammo = -1;
+    dom.countdown.classList.remove('is-visible');
+    dom.announce.classList.remove('is-visible');
+    announceUntil = 0;
+    cancelPlayerCharge();
+    clearWorldFx();
+  }
+
+  function mpCloseRoom(notify) {
+    clearTimeout(mp.startTimer); mp.startTimer = null;
+    const room = mp.room;
+    mp.room = null;
+    if (room) {
+      try { if (notify !== false && room.isConnected()) room.send({ t: 'leave' }); } catch (e) { /* ignore */ }
+      room.close();
+    }
+    mp.active = false; mpSetHomeBusy(false); mp.role = null; mp.code = '';
+    mp.oppNick = ''; mp.oppClass = 'bulwark';
+    mp.myReady = false; mp.oppReady = false; mp.inMatch = false; mp.rematchPending = false;
+    mp.eventQueue.length = 0;
+    mpResetInputs();
+  }
+
+  function openMpScreen(msg, kind) {
+    AM.Audio.unlock();
+    cancelPlayerCharge();
+    clearWorldFx();
+    dom.menu.hidden = true;
+    dom.pauseScreen.hidden = true;
+    dom.resultScreen.hidden = true;
+    dom.mpScreen.hidden = false;
+    blurFocus();
+    dom.mpNick.value = mp.nick || mpLoadNick();
+    dom.mpCodeInput.value = '';
+    mpShowView('home');
+    mpSetMsg(msg || '', kind || '');
+    mp.inMatch = false; mpSetHomeBusy(false); mp.confirmOpen = false; mp.rematchPending = false;
+    resetPauseCopy();
+    mpStartAttract();
+    setPhase('mp');
+    AM.Audio.play.ui();
+  }
+
+  function mpBackFromHome() {
+    if (mp.busy) return;
+    mpCloseRoom(false);
+    dom.mpScreen.hidden = true;
+    goToMenu();
+  }
+
+  function mpLeaveLobbyToHome() {
+    const wasActive = mp.active;
+    mpCloseRoom(true);
+    mpShowView('home');
+    dom.mpNick.value = mp.nick || mpLoadNick();
+    mpSetMsg(wasActive ? 'ออกจากห้องแล้ว' : '', 'info');
+    mpStartAttract();
+    setPhase('mp');
+    AM.Audio.play.ui();
+  }
+
+  function mpEscape() {
+    if (mp.busy) return;
+    if (mp.view === 'home') { mpBackFromHome(); return; }
+    mpLeaveLobbyToHome();
+  }
+
+  // สร้าง Room ใหม่พร้อมผูก handler ( closure อ้าง room ตัวเอง — event จากห้องเก่าที่ถูกทิ้งจะถูกเมิน )
+  function mpNewRoom() {
+    const room = new AM.MP.Room({});
+    room.h = {
+      onWaiting: (code) => { if (mp.room !== room) return; mpOnWaiting(code); },
+      onOpen: () => { if (mp.room !== room) return; mpOnConnOpen(); },
+      onData: (msg) => { if (mp.room !== room) return; mpOnData(msg); },
+      onClose: () => { if (mp.room !== room) return; mpOnPeerGone(); },
+      onError: (type) => { if (mp.room !== room) return; mpOnRoomError(type); }
+    };
+    return room;
+  }
+
+  function mpSetHomeBusy(busy) {
+    mp.busy = busy;
+    dom.btnMpJoin.disabled = busy;
+    dom.btnMpCreate.disabled = busy;
+  }
+
+  function mpCreateRoom() {
+    if (mp.active || mp.busy) return;
+    AM.Audio.unlock();
+    mp.nick = mpSanitizeNick(dom.mpNick.value); mpSaveNick(mp.nick);
+    dom.mpNick.value = mp.nick;
+    mp.myClass = G.CLASSES[selectedClass] ? selectedClass : 'mail';
+    mp.oppClass = mp.myClass === 'bulwark' ? 'mail' : 'bulwark';
+    mp.myReady = false; mp.oppReady = false; mp.rematchPending = false;
+    mp.code = '';
+    mpResetInputs();
+    mpSetMsg('');
+    const room = mpNewRoom();
+    mp.room = room;
+    mp.active = true; mpSetHomeBusy(true); mp.role = 'host';
+    mpShowView('wait');
+    dom.mpCodeBig.textContent = '····';
+    dom.mpWaitStatus.textContent = 'กำลังสร้างห้อง…';
+    mpStartAttract();
+    room.host();
+  }
+
+  function mpJoinRoom() {
+    if (mp.active || mp.busy) return;
+    AM.Audio.unlock();
+    const code = AM.MP.normalizeCode(dom.mpCodeInput.value);
+    if (code.length < AM.MP.CODE_LEN) { mpSetMsg('กรุณาใส่รหัสห้อง 4 ตัวอักษร', 'error'); return; }
+    mp.nick = mpSanitizeNick(dom.mpNick.value); mpSaveNick(mp.nick);
+    dom.mpNick.value = mp.nick;
+    mp.myClass = G.CLASSES[selectedClass] ? selectedClass : 'mail';
+    mp.oppClass = mp.myClass === 'bulwark' ? 'mail' : 'bulwark';
+    mp.myReady = false; mp.oppReady = false; mp.rematchPending = false;
+    mp.code = code;
+    mpResetInputs();
+    dom.mpCodeInput.value = code;
+    const room = mpNewRoom();
+    mp.room = room;
+    mp.active = true; mpSetHomeBusy(true); mp.role = 'guest';
+    mpSetMsg('กำลังเชื่อมต่อห้อง ' + code + '…', 'info');
+    room.join(code);
+  }
+
+  function mpOnWaiting(code) {
+    mp.code = code;
+    mpSetHomeBusy(false);
+    dom.mpCodeBig.textContent = code;
+    dom.mpWaitStatus.textContent = 'รอเพื่อนเข้าห้อง… (เปิดหน้านี้ค้างไว้)';
+    AM.Audio.play.ui();
+  }
+
+  function mpOnConnOpen() {
+    mp.pingAcc = 0; mp.lastHeardAt = state.t;
+    if (mp.role === 'guest') {
+      // guest ทักทายเจ้าของห้องก่อน
+      mp.room.send({ t: 'hello', nick: mp.nick, cls: mp.myClass });
+    } else if (mp.role === 'host') {
+      dom.mpWaitStatus.textContent = 'มีเพื่อนต่อเข้ามาแล้ว — กำลังเข้าห้องรอ…';
+    }
+  }
+
+  function mpEnterLobby(msg) {
+    clearTimeout(mp.startTimer); mp.startTimer = null;
+    if (!mp.room || !mp.room.isConnected()) return;
+    blurFocus();
+    mpSetHomeBusy(false);
+    mp.inMatch = false;
+    mp.myReady = false; mp.oppReady = false; mp.rematchPending = false;
+    mp.confirmOpen = false;
+    mp.lobbyNotice = msg ? String(msg) : '';
+    resetPauseCopy();
+    dom.menu.hidden = true; dom.pauseScreen.hidden = true; dom.resultScreen.hidden = true;
+    dom.mpScreen.hidden = false;
+    mpShowView('lobby');
+    mpSetMsg('');
+    mpStartAttract();
+    setPhase('mp');
+    mpRenderLobby();
+    AM.Audio.play.ui();
+  }
+
+  function mpRenderLobby() {
+    mpEnsureClasses();
+    const own = G.CLASSES[mp.myClass], opp = G.CLASSES[mp.oppClass];
+    dom.mpYouNick.textContent = mp.nick || 'YOU';
+    dom.mpYouShip.textContent = own ? own.name + ' · ' + own.th : '';
+    dom.mpOppNick.textContent = mp.oppNick || '—';
+    dom.mpOppShip.textContent = opp ? opp.name + ' · ' + opp.th : '—';
+    dom.mpYouReady.textContent = mp.myReady ? 'พร้อมแล้ว ✓' : 'ยังไม่พร้อม';
+    dom.mpYouReady.className = 'mp-ready' + (mp.myReady ? ' is-on' : '');
+    dom.mpOppReady.textContent = mp.oppReady ? 'พร้อมแล้ว ✓' : 'ยังไม่พร้อม';
+    dom.mpOppReady.className = 'mp-ready mp-ready--rival' + (mp.oppReady ? ' is-on' : '');
+    const label = dom.btnMpReady.querySelector('span');
+    if (label) label.textContent = mp.myReady ? 'ยกเลิกพร้อม' : 'พร้อม!';
+    dom.btnMpReady.classList.toggle('is-ready-on', mp.myReady);
+    dom.mpShipCards.innerHTML = G.CLASS_ORDER.map((id, i) => shipCardHTML(id, i, mp.myClass)).join('');
+    dom.mpShipCards.querySelectorAll('.ship-card').forEach((el) => {
+      el.addEventListener('click', () => {
+        AM.Audio.unlock();
+        mpSetClass(el.getAttribute('data-class'));
+      });
+    });
+    let hint;
+    if (mp.myReady && mp.oppReady) hint = 'ทั้งคู่พร้อมแล้ว! กำลังเริ่มการต่อสู้…';
+    else if (mp.oppReady) hint = 'คู่ต่อสู้พร้อมแล้ว! กด “พร้อม!” เพื่อเริ่ม';
+    else if (mp.myReady) hint = 'คุณพร้อมแล้ว — รอคู่ต่อสู้กดพร้อม…';
+    else hint = 'เลือกเรือของคุณ แล้วกด “พร้อม!” — เมื่อทั้งคู่พร้อม การต่อสู้จะเริ่มทันที';
+    if (mp.lobbyNotice && !mp.myReady) hint = mp.lobbyNotice;
+    dom.mpLobbyHint.textContent = hint;
+  }
+
+  function mpSetClass(id) {
+    if (phase !== 'mp' || mp.view !== 'lobby' || !mp.room || !mp.room.isConnected() || mp.inMatch) return;
+    if (!G.CLASSES[id] || id === mp.myClass) return;
+    mp.myClass = id;
+    mp.myReady = false;
+    mp.lobbyNotice = '';
+    clearTimeout(mp.startTimer); mp.startTimer = null;
+    mp.room.send({ t: 'lobby', cls: mp.myClass, ready: 0 });
+    mpStartAttract();
+    mpRenderLobby();
+    AM.Audio.play.ui();
+  }
+  function mpCycleClass(dir) {
+    const i = G.CLASS_ORDER.indexOf(mp.myClass);
+    mpSetClass(G.CLASS_ORDER[(i + dir + G.CLASS_ORDER.length) % G.CLASS_ORDER.length]);
+  }
+
+  function mpToggleReady() {
+    if (phase !== 'mp' || mp.view !== 'lobby' || !mp.room || !mp.room.isConnected() || mp.inMatch) return;
+    mp.myReady = !mp.myReady;
+    mp.lobbyNotice = '';
+    mp.room.send({ t: 'lobby', cls: mp.myClass, ready: mp.myReady ? 1 : 0 });
+    mpRenderLobby();
+    AM.Audio.play.ui();
+    mpMaybeStartMp();
+  }
+
+  function mpMaybeStartMp() {
+    if (mp.role !== 'host' || mp.inMatch || phase !== 'mp' || mp.view !== 'lobby') return;
+    if (!mp.room || !mp.room.isConnected() || !(mp.myReady && mp.oppReady)) {
+      clearTimeout(mp.startTimer); mp.startTimer = null;
+      return;
+    }
+    if (mp.startTimer) return;
+    mp.startTimer = setTimeout(() => {
+      mp.startTimer = null;
+      if (mp.role === 'host' && mp.active && !mp.inMatch && phase === 'mp' && mp.view === 'lobby' &&
+          mp.myReady && mp.oppReady && mp.room && mp.room.isConnected()) {
+        mpHostBeginMatch();
+      }
+    }, 750);
+  }
+
+  function mpHostBeginMatch() {
+    if (mp.role !== 'host' || !mp.room || !mp.room.isConnected()) return;
+    mp.room.send({ t: 'start', hostCls: mp.myClass, guestCls: mp.oppClass });
+    mpStartMpMatch(mp.myClass, mp.oppClass);
+  }
+
+  // เริ่มแมตช์ multiplayer ฝั่ง local: ships[0] = เรา, ships[1] = คู่ต่อสู้
+  function mpStartMpMatch(myCls, oppCls) {
+    if (!G.CLASSES[myCls]) myCls = 'mail';
+    if (!G.CLASSES[oppCls]) oppCls = 'bulwark';
+    blurFocus();
+    clearTimeout(mp.startTimer); mp.startTimer = null;
+    mp.myClass = myCls; mp.oppClass = oppCls;
+    mp.myReady = true; mp.oppReady = true;
+    mp.inMatch = true; mp.rematchPending = false; mp.confirmOpen = false; mp.busy = false;
+    mpResetInputs();
+    mp.snapAcc = 0; mp.eventQueue.length = 0;
+    mp.lastInputAt = state.t;
+    resetPauseCopy();
+    cancelPlayerCharge();
+    clearWorldFx();
+    dom.mpScreen.hidden = true;
+    dom.menu.hidden = true;
+    dom.pauseScreen.hidden = true;
+    dom.resultScreen.hidden = true;
+    sim.reset(myCls, oppCls);
+    attachShipVisuals();
+    configureHudForMatch();
+    cam.yawOff = 0; cam.pitchOff = 0; cam.zoom = 1;
+    keys.left = keys.right = keys.up = keys.down = keys.q = keys.e = keys.space = false;
+    pending.boost = false; pending.skill = false; pending.ammo = -1;
+    dom.announce.classList.remove('is-visible');
+    announceUntil = 0;
+    lastCountNum = -1; countdownT = 3.7; roundOverT = 0; resultShown = false;
+    dom.countdown.classList.remove('is-visible');
+    setPhase('countdown');
+    AM.Audio.play.ui();
+  }
+
+  function mpResultRematch() {
+    if (!mp.room || !mp.room.isConnected()) { mpOnPeerGone(); return; }
+    if (mp.role === 'host') {
+      mpHostBeginMatch();
+      return;
+    }
+    if (mp.rematchPending) return;
+    mp.rematchPending = true;
+    mp.room.send({ t: 'rematch' });
+    const label = dom.btnRematch.querySelector('span');
+    if (label) label.textContent = 'ขอสู้ใหม่แล้ว — รอคู่ต่อสู้…';
+    AM.Audio.play.ui();
+  }
+
+  function mpReturnToLobby(sendMsg, notice) {
+    if (!mp.room || !mp.room.isConnected()) { mpOnPeerGone(); return; }
+    const room = mp.room;
+    if (sendMsg) room.send({ t: 'toLobby', msg: notice || '' });
+    mpEnterLobby(notice || null);
+    // แจ้งคลาส/ready ปัจจุบันให้อีกฝ่ายอัปเดตหน้าห้อง (ผู้รับไม่ตอบกลับ)
+    room.send({ t: 'lobby', cls: mp.myClass, ready: 0 });
+  }
+
+  function mpForfeitToLobby() {
+    if (!mp.inMatch) return;
+    mp.inMatch = false; mp.confirmOpen = false;
+    resetPauseCopy(); dom.pauseScreen.hidden = true;
+    mpReturnToLobby(true, 'คู่ต่อสู้ขอยอมแพ้/ออกจากการต่อสู้ — กลับมาอยู่ในห้องรอแล้ว');
+    mp.lobbyNotice = 'คุณออกจากการต่อสู้แล้ว — กด “พร้อม!” เพื่อเริ่มรอบใหม่ได้เลย';
+    mpRenderLobby();
+  }
+
+  function mpOnPeerGone(note) {
+    const wasMatch = mp.inMatch;
+    mpCloseRoom(false);
+    dom.mpScreen.hidden = false;
+    dom.menu.hidden = true; dom.pauseScreen.hidden = true; dom.resultScreen.hidden = true;
+    mp.confirmOpen = false;
+    resetPauseCopy();
+    clearWorldFx();
+    mpShowView('home');
+    dom.mpNick.value = mp.nick || mpLoadNick();
+    mpSetMsg(note || (wasMatch ? 'คู่ต่อสู้หลุดการเชื่อมต่อ — การต่อสู้ถูกยกเลิก' : 'คู่ต่อสู้หลุดการเชื่อมต่อ'), 'error');
+    mpStartAttract();
+    setPhase('mp');
+    AM.Audio.play.denied();
+  }
+
+  function mpOnRoomError(type) {
+    mpCloseRoom(false);
+    if (phase !== 'mp') { openMpScreen(mpErrText(type), 'error'); return; }
+    mpShowView('home');
+    mpSetMsg(mpErrText(type), 'error');
+    mpStartAttract();
+  }
+
+  function mpOnInput(msg) {
+    const gi = mp.guestInput;
+    gi.steer = clamp(+msg.steer || 0, -1, 1);
+    gi.throttle = clamp(+msg.throttle || 0, -1, 1);
+    gi.firePort = !!msg.fp; gi.fireStar = !!msg.fs; gi.fireBow = !!msg.fb;
+    if (msg.boost) gi.boost = true;
+    if (msg.skill) gi.skill = true;
+    if (msg.ammo >= 0 && msg.ammo <= 3) gi.ammo = msg.ammo;
+    mp.lastInputAt = state.t;
+  }
+  function mpNeutralizeGuestInput() {
+    const gi = mp.guestInput;
+    gi.steer = 0; gi.throttle = 0; gi.firePort = gi.fireStar = gi.fireBow = false;
+  }
+
+  function mpSendInput(inp) {
+    if (!mp.room || !mp.room.isConnected()) return;
+    mp.room.send({
+      t: 'in', steer: inp.steer, throttle: inp.throttle,
+      fp: inp.firePort ? 1 : 0, fs: inp.fireStar ? 1 : 0, fb: inp.fireBow ? 1 : 0,
+      boost: inp.boost ? 1 : 0, skill: inp.skill ? 1 : 0, ammo: inp.ammo >= 0 ? inp.ammo : -1
+    });
+  }
+
+  // guest: รับ snapshot จาก host แล้วอัปเดต sim ท้องถิ่น (สลับ index: host = ships[1], เรา = ships[0])
+  function mpOnSnapshot(msg) {
+    if (mp.role !== 'guest' || !mp.inMatch) return;
+    mp.recvCount++;
+    const evs = AM.Net.applySnapshot(sim, msg, {
+      swap: true,
+      localChargeFilter: (key, netCharge) => {
+        if (mp.chargeHold[key]) return false; // กำลังชาร์จเองอยู่ → ใช้ค่าที่ทำนายไว้
+        if (mp.chargeLock[key]) {             // เพิ่งปล่อยไก → รอจนกว่า host จะยิงจบ
+          if (!netCharge[0] && !netCharge[2]) { mp.chargeLock[key] = false; return true; }
+          return false;
+        }
+        return true;
+      }
+    });
+    if (evs.length) for (let i = 0; i < evs.length; i++) sim.events.push(evs[i]);
+  }
+
+  // guest: ทำนายสถานะการชาร์จของเรือเราเองล่วงหน้า (ให้หลอดชาร์จ/ลูกศรเล็ง/จังหวะ PERFECT ตอบสนองทันที)
+  function mpPredictLocalCharge(dt) {
+    const p = sim.ships[0];
+    if (!p || !p.charge) return;
+    const map = [['port', keys.q], ['star', keys.e], ['bow', keys.space]];
+    for (let i = 0; i < 3; i++) {
+      const key = map[i][0], down = map[i][1];
+      const c = p.charge[key];
+      const params = G.CHARGE[key === 'bow' ? 'bow' : 'side'];
+      if (down) {
+        mp.chargeHold[key] = true;
+        if (!c.down) {
+          c.down = true; c.t = 0; c.pinged = false;
+          if (p.guns[key] <= 0.001) { c.active = true; c.wait = false; }
+          else { c.wait = true; c.active = false; }
+        } else if (c.active) {
+          c.t = Math.min(params.full, c.t + dt);
+          if (!c.pinged && c.t >= params.perfectStart) c.pinged = true;
+        } else if (c.wait && p.guns[key] <= 0.001) {
+          c.wait = false; c.active = true; c.t = 0; c.pinged = false;
+        }
+      } else {
+        mp.chargeHold[key] = false;
+        if (c.down || c.active || c.wait) {
+          if (c.active) mp.chargeLock[key] = true;
+          c.down = false; c.wait = false; c.active = false; c.t = 0; c.pinged = false;
+        }
+      }
+    }
+  }
+
+  // guest: ระหว่างรับ snapshot ห่าง ๆ ให้ extrapolate การเคลื่อนที่ล่วงหน้าแบบ dead-reckoning
+  function mpGuestAdvance(dtReal) {
+    // projectiles: เคลื่อนที่ตามฟิสิกส์เดียวกัน แล้ว snap กลับเมื่อ snapshot มา
+    const projs = sim.projectiles;
+    for (let i = projs.length - 1; i >= 0; i--) {
+      const p = projs[i];
+      p.age += dtReal;
+      if (p.age >= p.life) { projs.splice(i, 1); continue; }
+      p.vy -= p.g * dtReal;
+      p.y += p.vy * dtReal; p.x += p.vx * dtReal; p.z += p.vz * dtReal;
+      if (p.y < FLIGHT_Y - 4.3) projs.splice(i, 1);
+    }
+    if (phase === 'fight') {
+      for (let i = 0; i < 2; i++) {
+        const s = sim.ships[i];
+        if (!s || !s.alive) continue;
+        s.hdg += s.angVel * dtReal;
+        s.x += s.vx * dtReal; s.z += s.vz * dtReal;
+      }
+      // ลด timer ของเรือเราเองระหว่างรอ snapshot (ให้หลอด reload/คูลดาวน์ลื่นขึ้น)
+      const lp = sim.ships[0];
+      if (lp && lp.alive) {
+        for (let k = 0; k < 3; k++) { const kk = k === 0 ? 'port' : k === 1 ? 'star' : 'bow'; if (lp.guns[kk] > 0) lp.guns[kk] = Math.max(0, lp.guns[kk] - dtReal); }
+        if (lp.ammoSwitchCd > 0) lp.ammoSwitchCd = Math.max(0, lp.ammoSwitchCd - dtReal);
+        if (lp.boostCd > 0) lp.boostCd = Math.max(0, lp.boostCd - dtReal);
+        if (lp.ramCd > 0) lp.ramCd = Math.max(0, lp.ramCd - dtReal);
+        if (lp.skillCd > 0) lp.skillCd = Math.max(0, lp.skillCd - dtReal);
+        if (lp.buff.time > 0) lp.buff.time = Math.max(0, lp.buff.time - dtReal);
+      }
+      sim.time += dtReal;
+      mpPredictLocalCharge(dtReal);
+      mpSendInput(buildPlayerInput());
+    } else {
+      sim.time += dtReal;
+    }
+  }
+
+  // heartbeat (กันคู่ต่อสู้หายเงียบ ๆ โดยไม่มี event close) + host ส่ง snapshot 30Hz พร้อม event
+  function mpNetTick(dtReal) {
+    if (!mp.active || !mp.room || !mp.room.isConnected()) return;
+    mp.pingAcc += dtReal;
+    if (mp.pingAcc >= 1.0) {
+      mp.pingAcc = 0;
+      if (state.t - mp.lastHeardAt > 5.5) { mpOnPeerGone('คู่ต่อสู้หลุดการเชื่อมต่อ'); return; }
+      mp.room.send({ t: 'ping' });
+    }
+    if (!mp.inMatch || mp.role !== 'host') return;
+    if (phase === 'mp' || phase === 'menu') return;
+    mp.snapAcc += dtReal;
+    const interval = 1 / MP_SNAP_HZ;
+    if (mp.snapAcc < interval) return;
+    mp.snapAcc = mp.snapAcc % interval;
+    const snap = AM.Net.snapshot(sim);
+    snap.t = 'snap';
+    if (mp.eventQueue.length) { snap.ev = mp.eventQueue.slice(); mp.eventQueue.length = 0; }
+    mp.room.send(snap);
+    mp.snapCount++;
+  }
+
+  function mpOnData(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    mp.lastHeardAt = state.t;
+    switch (msg.t) {
+      case 'ping':
+        break;
+      case 'hello': { // host: guest เข้ามาในห้อง
+        if (mp.role !== 'host' || mp.inMatch) return;
+        mp.oppNick = mpSanitizeNick(msg.nick);
+        mp.oppClass = G.CLASSES[msg.cls] ? msg.cls : 'mail';
+        mp.oppReady = false; mp.myReady = false; mp.rematchPending = false;
+        mp.room.send({ t: 'welcome', nick: mp.nick, cls: mp.myClass });
+        mpEnterLobby(null);
+        break;
+      }
+      case 'welcome': { // guest: ได้ข้อมูลเจ้าของห้อง
+        if (mp.role !== 'guest') return;
+        mp.oppNick = mpSanitizeNick(msg.nick);
+        mp.oppClass = G.CLASSES[msg.cls] ? msg.cls : 'bulwark';
+        mp.oppReady = false; mp.myReady = false;
+        mpEnterLobby(null);
+        mp.room.send({ t: 'lobby', cls: mp.myClass, ready: 0 });
+        break;
+      }
+      case 'lobby': { // อัปเดตเรือ/สถานะพร้อมของอีกฝ่าย
+        if (mp.inMatch) return;
+        if (G.CLASSES[msg.cls]) mp.oppClass = msg.cls;
+        mp.oppReady = !!msg.ready;
+        mp.rematchPending = false;
+        if (phase === 'mp' && mp.view === 'lobby' && mp.active) {
+          mpStartAttract();
+          mpRenderLobby();
+          mpMaybeStartMp();
+        }
+        break;
+      }
+      case 'start': { // guest: host เริ่มแมตช์
+        if (mp.role !== 'guest') return;
+        const my = G.CLASSES[msg.guestCls] ? msg.guestCls : mp.myClass;
+        const opp = G.CLASSES[msg.hostCls] ? msg.hostCls : mp.oppClass;
+        mpStartMpMatch(my, opp);
+        break;
+      }
+      case 'in':
+        if (mp.role === 'host') mpOnInput(msg);
+        break;
+      case 'snap':
+        if (mp.role === 'guest') mpOnSnapshot(msg);
+        break;
+      case 'rematch': // guest ขอสู้ใหม่
+        if (mp.role !== 'host' || !mp.inMatch) return;
+        if (phase === 'result' || phase === 'roundOver') mpHostBeginMatch();
+        break;
+      case 'toLobby':
+        if (mp.room && mp.room.isConnected()) mpEnterLobby((msg && msg.msg) ? String(msg.msg) : null);
+        break;
+      case 'leave':
+        mpOnPeerGone('คู่ต่อสู้ออกจากห้องแล้ว');
+        break;
+      default: break;
+    }
+  }
+
+  /* ── Input ──────────────────────────────────────────────── */
+
+  function buildPlayerInput() {
+    const inp = {
+      steer: (keys.left ? 1 : 0) - (keys.right ? 1 : 0),
+      throttle: (keys.up ? 1 : 0) - (keys.down ? 1 : 0),
+      firePort: keys.q, fireStar: keys.e, fireBow: keys.space,
+      boost: pending.boost, skill: pending.skill, ammo: pending.ammo
+    };
+    pending.boost = false; pending.skill = false; pending.ammo = -1;
+    return inp;
+  }
+
+  function onKeyDown(e) {
+    const code = e.code;
+    const tag = e.target && e.target.tagName;
+    const typing = (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') && e.target.offsetParent !== null;
+    if (!typing && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(code)) e.preventDefault();
+    if (e.repeat) return;
+    AM.Audio.unlock();
+    if (typing && code !== 'Escape') return;
+
+    if (phase === 'menu') {
+      if (code === 'ArrowLeft' || code === 'KeyA') { cycleClass(-1); return; }
+      if (code === 'ArrowRight' || code === 'KeyD') { cycleClass(1); return; }
+      if (code === 'Digit1' || code === 'Numpad1') { selectClassByIndex(0); return; }
+      if (code === 'Digit2' || code === 'Numpad2') { selectClassByIndex(1); return; }
+      if (code === 'Digit3' || code === 'Numpad3') { selectClassByIndex(2); return; }
+      if (code === 'Enter' || code === 'Space') { startMatch(); return; }
+      if (code === 'KeyM') { toggleMute(); return; }
+      return;
+    }
+    if (phase === 'mp') {
+      if (code === 'Escape') { mpEscape(); return; }
+      if (code === 'KeyM') { toggleMute(); return; }
+      if (mp.view === 'lobby' && mp.active) {
+        if (code === 'Enter') { e.preventDefault(); mpToggleReady(); return; }
+        if (code === 'ArrowLeft' || code === 'KeyA') { mpCycleClass(-1); return; }
+        if (code === 'ArrowRight' || code === 'KeyD') { mpCycleClass(1); return; }
+        if (code === 'Digit1' || code === 'Numpad1') { mpSetClass(G.CLASS_ORDER[0]); return; }
+        if (code === 'Digit2' || code === 'Numpad2') { mpSetClass(G.CLASS_ORDER[1]); return; }
+        if (code === 'Digit3' || code === 'Numpad3') { mpSetClass(G.CLASS_ORDER[2]); return; }
+      }
+      return;
+    }
+    if (phase === 'result') {
+      if (code === 'Enter') {
+        if (mp.active && mp.inMatch) mpResultRematch(); else startMatch();
+        return;
+      }
+      if (code === 'Escape') {
+        if (mp.active && mp.inMatch) mpReturnToLobby(true, null); else goToMenu();
+        return;
+      }
+      if (code === 'KeyM') { toggleMute(); return; }
+      return;
+    }
+    if (phase === 'paused') {
+      if (code === 'KeyP' || code === 'Escape') { resumeGame(); return; }
+      if (code === 'KeyM') { toggleMute(); return; }
+      return;
+    }
+
+    switch (code) {
+      case 'KeyA': case 'ArrowLeft': keys.left = true; break;
+      case 'KeyD': case 'ArrowRight': keys.right = true; break;
+      case 'KeyW': case 'ArrowUp': keys.up = true; break;
+      case 'KeyS': case 'ArrowDown': keys.down = true; break;
+      case 'KeyQ': keys.q = true; break;
+      case 'KeyE': keys.e = true; break;
+      case 'Space': keys.space = true; break;
+      case 'ShiftLeft': case 'ShiftRight': pending.boost = true; break;
+      case 'KeyF': pending.skill = true; break;
+      case 'Digit1': case 'Numpad1': pending.ammo = 0; break;
+      case 'Digit2': case 'Numpad2': pending.ammo = 1; break;
+      case 'Digit3': case 'Numpad3': pending.ammo = 2; break;
+      case 'Digit4': case 'Numpad4': pending.ammo = 3; break;
+      case 'KeyP': case 'Escape': pauseGame(); break;
+      case 'KeyM': toggleMute(); break;
+      default: break;
+    }
+  }
+
+  function onKeyUp(e) {
+    switch (e.code) {
+      case 'KeyA': case 'ArrowLeft': keys.left = false; break;
+      case 'KeyD': case 'ArrowRight': keys.right = false; break;
+      case 'KeyW': case 'ArrowUp': keys.up = false; break;
+      case 'KeyS': case 'ArrowDown': keys.down = false; break;
+      case 'KeyQ': keys.q = false; break;
+      case 'KeyE': keys.e = false; break;
+      case 'Space': keys.space = false; break;
+      default: break;
+    }
+  }
+
+  let muted = false;
+  function toggleMute() {
+    muted = AM.Audio.toggleMute();
+    dom.btnMute.classList.toggle('is-muted', muted);
+    dom.btnMute.setAttribute('aria-pressed', muted ? 'true' : 'false');
+  }
+
+  function bindInput() {
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', () => {
+      for (const k of Object.keys(keys)) keys[k] = false;
+      cancelPlayerCharge();
+      camDragging = false;
+      app.classList.remove('is-dragging');
+    });
+
+    // Camera drag & wheel (optional, keyboard is the main control)
+    let camDragging = false, lastX = 0, lastY = 0;
+    canvas.addEventListener('pointerdown', (e) => {
+      AM.Audio.unlock();
+      if (mpIsLobbyLike()) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      camDragging = true; lastX = e.clientX; lastY = e.clientY;
+      app.classList.add('is-dragging');
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!camDragging) return;
+      const dx = e.clientX - lastX, dy = e.clientY - lastY;
+      lastX = e.clientX; lastY = e.clientY;
+      cam.yawOff -= dx * 0.0048;
+      cam.pitchOff = clamp(cam.pitchOff + dy * 0.0032, -0.2, 0.55);
+    });
+    const endDrag = (e) => {
+      camDragging = false;
+      app.classList.remove('is-dragging');
+      try { canvas.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    };
+    canvas.addEventListener('pointerup', endDrag);
+    canvas.addEventListener('pointercancel', endDrag);
+    canvas.addEventListener('wheel', (e) => {
+      if (mpIsLobbyLike()) return;
+      e.preventDefault();
+      cam.zoom = clamp(cam.zoom * Math.exp(e.deltaY * 0.00085), 0.72, 1.3);
+    }, { passive: false });
+    canvas.addEventListener('dblclick', () => { cam.yawOff = 0; cam.pitchOff = 0; cam.zoom = 1; });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // UI buttons
+    dom.btnStart.addEventListener('click', () => startMatch());
+    dom.btnRematch.addEventListener('click', () => {
+      if (mp.active && mp.inMatch) mpResultRematch(); else startMatch();
+    });
+    dom.btnChangeShip.addEventListener('click', () => {
+      if (mp.active && mp.inMatch) mpReturnToLobby(true, null); else goToMenu();
+    });
+    dom.btnQuitPause.addEventListener('click', () => {
+      dom.pauseScreen.hidden = true;
+      if (mp.inMatch) { mpForfeitToLobby(); return; }
+      goToMenu();
+    });
+    dom.btnMute.addEventListener('click', () => { AM.Audio.unlock(); toggleMute(); });
+    dom.skillBtn.addEventListener('click', () => { if (phase === 'fight') pending.skill = true; });
+    dom.ammoRow.addEventListener('click', (e) => {
+      const btn = e.target.closest('.ammo-btn');
+      if (!btn) return;
+      const idx = parseInt(btn.getAttribute('data-ammo'), 10);
+      if (phase === 'fight' && idx >= 0) { pending.ammo = idx; AM.Audio.unlock(); }
+    });
+
+    // Multiplayer UI
+    dom.btnMp.addEventListener('click', () => { AM.Audio.unlock(); openMpScreen(); });
+    dom.btnMpBack.addEventListener('click', () => mpBackFromHome());
+    dom.btnMpCreate.addEventListener('click', () => mpCreateRoom());
+    dom.btnMpJoin.addEventListener('click', () => mpJoinRoom());
+    dom.mpCodeInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); mpJoinRoom(); }
+    });
+    dom.mpCodeInput.addEventListener('input', () => {
+      const raw = dom.mpCodeInput.value;
+      const clean = AM.MP.normalizeCode(raw);
+      if (clean !== raw) dom.mpCodeInput.value = clean;
+    });
+    dom.mpNick.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); dom.mpNick.blur(); }
+    });
+    dom.btnMpCopy.addEventListener('click', () => mpCopyCode());
+    dom.btnMpCancel.addEventListener('click', () => mpLeaveLobbyToHome());
+    dom.btnMpLeave.addEventListener('click', () => mpLeaveLobbyToHome());
+    dom.btnMpReady.addEventListener('click', () => { AM.Audio.unlock(); mpToggleReady(); });
+    window.addEventListener('beforeunload', () => {
+      if (mp.room) { try { if (mp.room.isConnected()) mp.room.send({ t: 'leave' }); } catch (e) { /* ignore */ } }
+    });
+    window.addEventListener('resize', resize);
+  }
+
+  function mpCopyCode() {
+    const code = mp.code || dom.mpCodeBig.textContent || '';
+    if (!code || code.indexOf('·') >= 0) return;
+    const label = dom.btnMpCopy.querySelector('span');
+    const done = () => {
+      if (!label) return;
+      label.textContent = 'คัดลอกแล้ว ✓';
+      setTimeout(() => { if (label) label.textContent = 'คัดลอกรหัส'; }, 1400);
+    };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(code).then(done, () => {});
+      }
+    } catch (e) { /* clipboard อาจไม่พร้อมบน http — รหัสโชว์ใหญ่ให้อยู่แล้ว */ }
+  }
+
+  /* ── Particles: smoke / fire puffs ──────────────────────── */
+
+  function spawnPuff(x, y, z, vx, vy, vz, o) {
+    if (smoke.length > 380) smoke.shift();
+    const c0 = o.color || C('#fff8ee');
+    const c1 = o.colorEnd || mixC(C('#f2b48f'), C('#bfa2e4'), 0.45);
+    smoke.push({
+      x, y, z, vx, vy, vz, age: 0, life: o.life,
+      s0: o.s0, s1: o.s1,
+      rot: rndFx() * TAU, rotVel: (rndFx() - 0.5) * (o.rotVel === undefined ? 0.6 : o.rotVel),
+      alpha: o.alpha, fadeIn: o.fadeIn === undefined ? 0.08 : o.fadeIn,
+      cell: o.cell === undefined ? (rndFx() < 0.55 ? 0 : 1) : o.cell,
+      color0: c0, color1: c1,
+      drag: o.drag === undefined ? 0.5 : o.drag,
+      windMul: o.windMul === undefined ? 0.8 : o.windMul,
+      lift: o.lift === undefined ? 0.35 : o.lift,
+      swirl: (rndFx() - 0.5) * (o.swirl === undefined ? 0.5 : o.swirl),
+      fadePow: o.fadePow === undefined ? 1.1 : o.fadePow
+    });
+  }
+
+  function updateSmoke(dt) {
+    for (let i = smoke.length - 1; i >= 0; i--) {
+      const p = smoke[i];
+      p.age += dt;
+      if (p.age >= p.life) { smoke.splice(i, 1); continue; }
+      const dk = 1 - Math.exp(-p.drag * dt);
+      p.vx += (WIND[0] * p.windMul - p.vx) * dk + Math.sin(p.age * 1.3 + p.rot) * p.swirl * dt;
+      p.vy += (p.lift - p.vy) * dk * 0.8;
+      p.vz += (WIND[2] * p.windMul - p.vz) * dk + Math.cos(p.age * 1.1 + p.rot * 1.7) * p.swirl * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+      p.rot += p.rotVel * dt;
+    }
+  }
+
+  function spawnSparks(x, y, z, count, power, color, sizeScale) {
+    for (let i = 0; i < count; i++) {
+      if (sparks.length > 180) sparks.shift();
+      const a = rndFx() * TAU, up = 0.4 + rndFx() * 1.2, sp = power * (0.35 + rndFx() * 0.85);
+      sparks.push({
+        x, y, z, vx: Math.cos(a) * sp, vy: up * sp * 0.7, vz: Math.sin(a) * sp,
+        age: 0, life: 0.3 + rndFx() * 0.45, size: (0.35 + rndFx() * 0.45) * (sizeScale || 1),
+        color, drag: 1.8, grav: -9.5
+      });
+    }
+  }
+
+  function updateSparks(dt) {
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const p = sparks[i];
+      p.age += dt;
+      if (p.age >= p.life) { sparks.splice(i, 1); continue; }
+      p.vy += p.grav * dt;
+      const d = Math.exp(-p.drag * dt);
+      p.vx *= d; p.vy *= d; p.vz *= d;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+    }
+  }
+
+  function spawnDebris(x, y, z, count, power, colors, opts) {
+    opts = opts || {};
+    const palette = colors && colors.length ? colors : [C('#8c5636'), C('#a3683f'), C('#5c3830'), C('#d19a52'), C('#3c2a3a')];
+    for (let i = 0; i < count; i++) {
+      if (debris.length > 150) debris.shift();
+      const a = rndFx() * TAU, up = 0.25 + rndFx() * 1.1, sp = power * (0.3 + rndFx() * 0.9);
+      const plank = rndFx() < 0.45;
+      const s = (0.16 + rndFx() * 0.22) * (opts.size || 1);
+      debris.push({
+        x: x + (rndFx() - 0.5) * 1.2, y: y + (rndFx() - 0.5) * 0.9, z: z + (rndFx() - 0.5) * 1.2,
+        vx: Math.cos(a) * sp + (opts.vx || 0), vy: up * sp + (opts.vy || 0) + 1.8, vz: Math.sin(a) * sp + (opts.vz || 0),
+        rx: rndFx() * TAU, ry: rndFx() * TAU, rz: rndFx() * TAU,
+        wx: (rndFx() - 0.5) * 8, wy: (rndFx() - 0.5) * 8, wz: (rndFx() - 0.5) * 8,
+        sx: plank ? s * 2.6 : s, sy: s * 0.55, sz: plank ? s * 0.7 : s * 0.9,
+        color: palette[Math.floor(rndFx() * palette.length)],
+        age: 0, life: 2.4 + rndFx() * 1.7,
+        glow: rndFx() < 0.12 ? 0.6 : 0
+      });
+    }
+  }
+
+  function updateDebris(dt) {
+    for (let i = debris.length - 1; i >= 0; i--) {
+      const d = debris[i];
+      d.age += dt;
+      if (d.age >= d.life || d.y < -7.5) { debris.splice(i, 1); continue; }
+      d.vy -= 13 * dt;
+      const k = Math.exp(-0.35 * dt);
+      d.vx *= k; d.vz *= k;
+      d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
+      d.rx += d.wx * dt; d.ry += d.wy * dt; d.rz += d.wz * dt;
+    }
+  }
+
+  function fireBurst(x, y, z, scale, colors) {
+    const s = scale || 1;
+    const hot = colors && colors.hot ? colors.hot : [C('#fff2be'), C('#ffb043'), C('#ff5a1f')];
+    const dark = colors && colors.dark ? colors.dark : [C('#463451'), C('#261b33')];
+    const nf = Math.round(5 * s) + 2;
+    for (let i = 0; i < nf; i++) {
+      const a = rndFx() * TAU, r = rndFx() * 1.6 * s, sp = 1.4 + rndFx() * 2.8 * s;
+      spawnPuff(
+        x + Math.cos(a) * r * 0.4, y + (rndFx() - 0.3) * 1.1 * s, z + Math.sin(a) * r * 0.4,
+        Math.cos(a) * sp + (rndFx() - 0.5) * 1.2, 1.0 + rndFx() * 2.0 * s, Math.sin(a) * sp + (rndFx() - 0.5) * 1.2,
+        {
+          life: 0.45 + rndFx() * 0.55, s0: 0.5 * s, s1: (1.9 + rndFx() * 1.3) * s,
+          alpha: 0.82, fadeIn: 0.03, fadePow: 0.9, cell: rndFx() < 0.35 ? 3 : (rndFx() < 0.5 ? 0 : 1),
+          drag: 0.9, windMul: 0.35, lift: 0.95, swirl: 0.7, rotVel: 1.3,
+          color: hot[Math.floor(rndFx() * hot.length)], colorEnd: C('#7a2c1d')
+        }
+      );
+    }
+    const ns = Math.round(4 * s) + 1;
+    for (let i = 0; i < ns; i++) {
+      const a = rndFx() * TAU, sp = 0.5 + rndFx() * 1.3;
+      spawnPuff(
+        x + (rndFx() - 0.5) * 0.9, y + rndFx() * 1.2 * s, z + (rndFx() - 0.5) * 0.9,
+        Math.cos(a) * sp, 0.7 + rndFx() * 1.3, Math.sin(a) * sp,
+        {
+          life: 1.3 + rndFx() * 1.1, s0: 0.55 * s, s1: (2.5 + rndFx() * 1.2) * s,
+          alpha: 0.62, fadeIn: 0.08, fadePow: 1.05, cell: rndFx() < 0.5 ? 0 : 1,
+          drag: 0.55, windMul: 0.8, lift: 0.55, swirl: 0.5, rotVel: 0.5,
+          color: dark[0], colorEnd: dark[1]
+        }
+      );
+    }
+    spawnSparks(x, y, z, Math.round(12 * s) + 4, 8.5 * Math.sqrt(s), scaleC(C('#ffb050'), 1.4), 1.1);
+    // flash glow
+    sparks.push({ x, y, z, vx: 0, vy: 0, vz: 0, age: 0, life: 0.22, size: 7.2 * s, color: scaleC(C('#ffd18a'), 1.5), drag: 0, grav: 0, flash: true });
+  }
+
+  /* ── Emotion bubbles & floaters ─────────────────────────── */
+
+  function makeBubbleEl(isEnemy) {
+    const el = document.createElement('div');
+    el.className = 'bubble' + (isEnemy ? ' is-enemy' : '');
+    dom.bubbleLayer.appendChild(el);
+    return { el, inner: null, active: false, until: 0, since: 0, priority: 0, kind: '' };
+  }
+  const bubbles = [null, null]; // filled after DOM exists in init
+  const bubbleTimes = [];
+  const scheduled = [];
+
+  function pickLine(cat) {
+    const arr = G.LINES[cat];
+    if (!arr || !arr.length) return String(cat).toUpperCase();
+    return arr[Math.floor(Math.random() * arr.length)];
+  }
+
+  function showBubble(idx, text, kind, priority, dur) {
+    if (idx !== 0 && idx !== 1) return;
+    const b = bubbles[idx];
+    if (!b) return;
+    const now = sim ? sim.time : state.t;
+    if (b.active && now < b.until) {
+      if (priority < b.priority) return;
+      if (priority === b.priority && now - b.since < 0.35) return;
+    }
+    b.kind = kind || 'info';
+    b.el.className = 'bubble' + (idx === 1 ? ' is-enemy' : '') + ' bubble--' + b.kind + (b.active ? ' is-visible' : '');
+    const inner = document.createElement('div');
+    inner.className = 'bubble-inner';
+    inner.textContent = text;
+    b.el.replaceChildren(inner);
+    b.inner = inner;
+    b.el.classList.add('is-visible');
+    b.active = true; b.until = now + (dur || 1.9); b.since = now; b.priority = priority || 1;
+  }
+
+  function tryBubble(idx, cat, kind, priority, dur, chance, gap) {
+    const now = sim ? sim.time : state.t;
+    const key = idx + ':' + cat;
+    const last = bubbleTimes[key];
+    if (last !== undefined && now - last < (gap || 1.8)) return false;
+    if (Math.random() > chance) return false;
+    bubbleTimes[key] = now;
+    showBubble(idx, pickLine(cat), kind, priority, dur);
+    return true;
+  }
+
+  function spawnFloater(text, x, y, z, cls, opts) {
+    opts = opts || {};
+    if (floaters.length > 34) {
+      const old = floaters.shift();
+      if (old.el.parentNode) old.el.parentNode.removeChild(old.el);
+    }
+    const el = document.createElement('div');
+    el.className = 'floater ' + (cls || '');
+    el.textContent = text;
+    dom.floatLayer.appendChild(el);
+    floaters.push({
+      el, x, y, z, age: 0, life: opts.life || 1.0,
+      vy: opts.vy || 2.0, vx: opts.vx || 0, vz: opts.vz || 0, scale: opts.scale || 1
+    });
+  }
+
+  function localPoint(idx, local) {
+    const mat = shipMatrices[idx];
+    if (!mat) return null;
+    return M.point(mat, local);
+  }
+  function shipForward(s) { return [Math.cos(s.hdg), -Math.sin(s.hdg)]; }
+  function shipStarboard(s) { return [Math.sin(s.hdg), Math.cos(s.hdg)]; }
+  function idxOf(s) { return s === sim.ships[0] ? 0 : 1; }
+  function panOfWorld(x, z) {
+    const dx = x - state.eye[0], dz = z - state.eye[2];
+    const vl = Math.hypot(state.fwd[0], state.fwd[2]) || 1;
+    const dotR = dx * state.right[0] + dz * state.right[2];
+    const dist = Math.hypot(dx, dz) || 1;
+    return clamp((dotR / dist) * 0.55, -0.55, 0.55);
+  }
+
+  /* ── Combat events → visual / audio / comic feedback ────── */
+
+  function announce(text, cls, dur) {
+    dom.announceText.textContent = text;
+    dom.announce.className = 'announce is-visible' + (cls ? ' announce--' + cls : '');
+    void dom.announceText.offsetWidth;
+    const sp = dom.announceText;
+    sp.style.animation = 'none';
+    void sp.offsetWidth;
+    sp.style.animation = '';
+    announceUntil = state.t + (dur || 1.25);
+  }
+
+  function handleEvents() {
+    const evs = sim.events;
+    if (!evs || !evs.length) return;
+    // คัดลอกลิสต์แล้วล้างทันที: กันเหตุการณ์เดิมถูกเล่นซ้ำตอน hitstop/slow-mo
+    // (ไม่งั้น event ชนจะรีเซ็ต hitstop ทุกเฟรมจนเกมค้าง)
+    const batch = evs.slice();
+    evs.length = 0;
+    for (let ei = 0; ei < batch.length; ei++) {
+      const ev = batch[ei];
+      const idx = ev.ship ? idxOf(ev.ship) : -1;
+      switch (ev.type) {
+        case 'chargeStart': {
+          if (ev.ship === sim.ships[0]) AM.Audio.play.chargeStart();
+          break;
+        }
+        case 'fireDenied': {
+          // กดยิงตอนปืนยังรีโหลด/ไม่มีกระสุน → แจ้งเตือน + เสียงไกเปล่า + HUD สั่น
+          if (ev.ship === sim.ships[0]) {
+            AM.Audio.play.empty();
+            const spec = ev.key === 'bow' ? HINT_SPECS[2] : (ev.key === 'port' ? HINT_SPECS[0] : HINT_SPECS[1]);
+            const mat = shipMatrices[0];
+            const wp = mat ? M.point(mat, spec.anchor) : [ev.ship.x, ev.ship.y + 1.5, ev.ship.z];
+            spawnFloater('RELOADING!', wp[0], wp[1] + 1.9, wp[2], 'floater--deny', { life: 0.8, vy: 1.8, scale: 0.85 });
+            const ui = gunUI[ev.key];
+            if (ui) { ui.box.classList.remove('is-denied'); void ui.box.offsetWidth; ui.box.classList.add('is-denied'); }
+          }
+          break;
+        }
+        case 'chargePing': {
+          if (ev.ship === sim.ships[0]) {
+            // แสง "ปิ๊ง" ที่ตำแหน่งปืนบนเรือ + เสียงบอกจังหวะ PERFECT
+            AM.Audio.play.chargePing();
+            const spec = ev.key === 'bow' ? HINT_SPECS[2] : (ev.key === 'port' ? HINT_SPECS[0] : HINT_SPECS[1]);
+            const mat = shipMatrices[0];
+            const wp = mat ? M.point(mat, spec.anchor) : [ev.ship.x, ev.ship.y + 1.5, ev.ship.z];
+            sparks.push({ x: wp[0], y: wp[1] + 0.35, z: wp[2], vx: 0, vy: 0, vz: 0, age: 0, life: 0.3, size: 5.0, color: scaleC(C('#fff6d0'), 1.5), drag: 0, grav: 0, flash: true });
+            spawnSparks(wp[0], wp[1] + 0.25, wp[2], 12, 5.6, scaleC(C('#ffe08a'), 1.45), 0.95);
+            spawnFloater('PING!', wp[0], wp[1] + 2.0, wp[2], 'floater--ping', { life: 0.62, vy: 2.0, scale: 0.9 });
+          }
+          break;
+        }
+        case 'fireBroadside': {
+          const s = ev.ship, i = idxOf(s), f = shipForward(s), sb = shipStarboard(s);
+          const side = ev.side;
+          const chg = ev.charge || 0, perfect = !!ev.perfect;
+          const gx = [-0.92, 0.35, 1.4];
+          const flashCol = perfect ? scaleC(C('#fff4cc'), 1.55) : (ev.forced ? scaleC(C('#ff8a36'), 1.5) : scaleC(C('#ffd497'), 1.25));
+          for (let k = 0; k < 3; k++) {
+            const off = gx[k];
+            const mx = s.x + f[0] * off + sb[0] * 1.28 * side;
+            const mz = s.z + f[1] * off + sb[1] * 1.28 * side;
+            const my = s.y + 0.32;
+            const dx = sb[0] * side, dz = sb[1] * side;
+            // muzzle smoke
+            const kick = 3.2 + chg * 2.4 + (perfect ? 1.6 : 0);
+            spawnPuff(mx, my, mz, dx * kick + s.vx * 0.3, 0.6 + rndFx() * 0.5, dz * kick + s.vz * 0.3, {
+              life: 0.55 + rndFx() * 0.3 + chg * 0.25, s0: 0.32 + chg * 0.1, s1: (1.35 + rndFx() * 0.4) * (1 + chg * 0.35 + (perfect ? 0.25 : 0)),
+              alpha: 0.6, cell: 1,
+              drag: 1.8, windMul: 0.4, lift: 0.28, color: C('#fff4e2'), colorEnd: C('#dfc8d6'), fadeIn: 0.04, fadePow: 1.2
+            });
+            sparks.push({ x: mx, y: my, z: mz, vx: dx * (2.5 + chg * 2), vy: 0.4, vz: dz * (2.5 + chg * 2), age: 0, life: 0.16 + chg * 0.06, size: (1.5 + chg * 0.6 + (perfect ? 0.6 : 0)), color: flashCol, drag: 3, grav: 0, flash: true });
+            if (ev.forced || perfect) {
+              spawnPuff(mx + dx * 0.4, my, mz + dz * 0.4, dx * (2.2 + chg * 2), 0.6, dz * (2.2 + chg * 2), {
+                life: 0.35 + chg * 0.2, s0: 0.25, s1: 0.9 + chg * 0.5 + (perfect ? 0.35 : 0), alpha: 0.8, cell: 3, drag: 1.5, windMul: 0.3, lift: 0.4,
+                color: C('#fff0b0'), colorEnd: C('#ff6a24'), fadeIn: 0.02, fadePow: 0.9
+              });
+            }
+            if (perfect) {
+              sparks.push({ x: mx, y: my, z: mz, vx: dx * 1.2, vy: 0.3, vz: dz * 1.2, age: 0, life: 0.3, size: 4.2, color: scaleC(C('#fff5cf'), 1.5), drag: 2, grav: 0, flash: true });
+            }
+          }
+          cam.shake = Math.min(1.3, Math.max(cam.shake, (idx === 0 ? 0.17 : 0.1) * (1 + chg * 0.5 + (perfect ? 0.6 : 0))));
+          AM.Audio.play.shoot(clamp((Math.sin(s.hdg) * side) * 0.45, -0.5, 0.5));
+          if (perfect) {
+            AM.Audio.play.perfect();
+            spawnFloater('PERFECT!', s.x, s.y + 6.6, s.z, 'floater--perfect', { life: 1.0, vy: 2.4 });
+          }
+          if (ev.forced) {
+            tryBubble(i, 'infernoFire', 'skill', 2, 1.5, 0.55, 2.6);
+          } else {
+            tryBubble(i, 'broadside', 'attack', 1, 1.4, idx === 0 ? 0.38 : 0.45, 1.8);
+          }
+          break;
+        }
+        case 'fireBow': {
+          const s = ev.ship, i = idxOf(s), f = shipForward(s);
+          const chg = ev.charge || 0, perfect = !!ev.perfect;
+          const mx = s.x + f[0] * 5.45, my = s.y + 1.45, mz = s.z + f[1] * 5.45;
+          spawnPuff(mx, my, mz, f[0] * (3.4 + chg * 2.4), 0.5, f[1] * (3.4 + chg * 2.4), {
+            life: 0.42 + chg * 0.2, s0: 0.22 + chg * 0.08, s1: (0.85 + chg * 0.5 + (perfect ? 0.3 : 0)), alpha: 0.5, cell: 1, drag: 1.9, windMul: 0.4, lift: 0.25,
+            color: C('#fff3df'), colorEnd: C('#e2cfd8'), fadeIn: 0.03
+          });
+          sparks.push({ x: mx, y: my, z: mz, vx: f[0] * 2, vy: 0.2, vz: f[1] * 2, age: 0, life: 0.12 + chg * 0.06, size: (1.1 + chg * 0.6 + (perfect ? 0.5 : 0)), color: perfect ? scaleC(C('#fff4cc'), 1.5) : scaleC(C('#ffe0a8'), 1.2), drag: 3, grav: 0, flash: true });
+          if (perfect) sparks.push({ x: mx, y: my, z: mz, vx: 0, vy: 0, vz: 0, age: 0, life: 0.24, size: 3.4, color: scaleC(C('#fff5cf'), 1.5), drag: 0, grav: 0, flash: true });
+          cam.shake = Math.min(1.25, Math.max(cam.shake, 0.05 * (1 + chg * 0.6 + (perfect ? 0.8 : 0))));
+          AM.Audio.play.bow(clamp(s.hdg * 0.1, -0.3, 0.3));
+          if (perfect) {
+            AM.Audio.play.perfect();
+            spawnFloater('PERFECT!', s.x, s.y + 6.4, s.z, 'floater--perfect', { life: 0.95, vy: 2.3, scale: 0.86 });
+          }
+          tryBubble(i, 'bow', 'attack', 1, 1.2, 0.16, 4.0);
+          break;
+        }
+        case 'hit': {
+          const ti = idxOf(ev.target), ai = idxOf(ev.attacker);
+          const p = !ev.target.side || ev.target.side === 'enemy' ? 0 : 1; // player dealt damage? 0 = player attacker
+          const hy = ev.y !== undefined ? ev.y : FLIGHT_Y + 0.7 + rndFx() * 1.4;
+          const hx = ev.x, hz = ev.z;
+          const ammoIdx = ev.ammoIndex !== undefined ? ev.ammoIndex : 0;
+          // impact particles
+          spawnSparks(hx, hy, hz, ammoIdx === 1 ? 12 : 8, 6.2, ammoIdx === 3 ? scaleC(C('#7fe8ff'), 1.4) : scaleC(C('#ffc06a'), 1.25), 1.0);
+          if (ammoIdx === 1) {
+            spawnPuff(hx, hy, hz, 0.2, 0.9, 0.2, { life: 0.6, s0: 0.35, s1: 1.5, alpha: 0.82, cell: 3, drag: 0.9, windMul: 0.4, lift: 0.7, color: C('#ffe9a6'), colorEnd: C('#ff5b22'), fadeIn: 0.02, fadePow: 0.9, rotVel: 1.2 });
+          } else if (ammoIdx === 2) {
+            spawnPuff(hx, hy, hz, 0.1, 0.5, 0.1, { life: 0.7, s0: 0.3, s1: 1.35, alpha: 0.7, cell: 0, drag: 0.8, windMul: 0.4, lift: 0.4, color: C('#5e4396'), colorEnd: C('#2c2048'), fadeIn: 0.03 });
+          } else {
+            spawnPuff(hx, hy, hz, 0.2, 0.6, 0.2, { life: 0.5, s0: 0.28, s1: 1.15, alpha: 0.58, cell: 0, drag: 1.1, windMul: 0.5, lift: 0.4, color: C('#f0dccb'), colorEnd: C('#b39fb8'), fadeIn: 0.03 });
+          }
+          spawnDebris(hx, hy, hz, 3, 4.2, null, { size: 0.55 });
+          // localized hull damage: กระสุนโดนส่วนไหน ชิ้นส่วนตรงนั้นหักและหายไปจากโมเดล
+          if (ev.kind !== 'ram' && ev.kind !== 'bump') {
+            const tgt = ev.target, vis = ti === 0 ? playerVisual : enemyVisual;
+            if (vis && tgt) {
+              const tf = shipForward(tgt), ts = shipStarboard(tgt);
+              const dwx = hx - tgt.x, dwz = hz - tgt.z;
+              const lx = (dwx * tf[0] + dwz * tf[1]) / SHIP_SCALE;
+              const lz = (dwx * ts[0] + dwz * ts[1]) / SHIP_SCALE;
+              const ly = clamp((hy - tgt.y) / SHIP_SCALE, -2.2, 5.0);
+              const broken = AM.damageShip(vis, gl, lx, ly, lz);
+              if (broken) {
+                const mat = shipMatrices[ti];
+                const wp = mat ? M.point(mat, [broken.x, broken.y, broken.z]) : [hx, hy, hz];
+                const woodCol = mixC(broken.color, C('#c98a54'), 0.35);
+                spawnDebris(wp[0], wp[1], wp[2], 9, 7.4, [woodCol, C('#d19a52'), C('#8a5a3c'), C('#3c2a3a'), C('#f1dfbf')], { size: 0.8, vx: tgt.vx * 0.55, vz: tgt.vz * 0.55 });
+                spawnPuff(wp[0], wp[1], wp[2], (rndFx() - 0.5) * 3, 1.0 + rndFx() * 0.9, (rndFx() - 0.5) * 3, {
+                  life: 0.8, s0: 0.42, s1: 1.9, alpha: 0.62, cell: rndFx() < 0.5 ? 0 : 1,
+                  drag: 0.9, windMul: 0.5, lift: 0.5, color: C('#f0dccb'), colorEnd: C('#a58fa8'), fadeIn: 0.03
+                });
+                spawnSparks(wp[0], wp[1], wp[2], 5, 5.2, scaleC(C('#ffcf80'), 1.2), 0.8);
+                cam.shake = Math.min(1.35, Math.max(cam.shake, 0.24));
+              }
+            }
+          }
+          cam.shake = Math.min(1.25, Math.max(cam.shake, ev.target === sim.ships[0] ? 0.28 : 0.16));
+          AM.Audio.play.hit(panOfWorld(hx, hz), ev.damage >= 15);
+          if (ev.target === sim.ships[0]) {
+            playerHitFlash = Math.max(playerHitFlash, ev.damage >= 15 ? 0.85 : 0.55);
+          }
+          // damage floater
+          const dealtByPlayer = ev.attacker === sim.ships[0];
+          spawnFloater('-' + ev.damage, hx, hy + 0.8, hz,
+            dealtByPlayer ? (ev.damage >= 15 ? 'floater--crit' : 'floater--dmg') : 'floater--hurt',
+            { life: 0.95, vy: 2.5, vx: (rndFx() - 0.5) * 0.8 });
+          // bubbles
+          if (ev.target.alive) {
+            tryBubble(ti, 'hurt', 'hurt', 1, 1.4, 0.34, 2.3);
+          }
+          if (dealtByPlayer && ev.target.alive) {
+            if (tryBubble(ai, 'hit', 'attack', 1, 1.4, 0.28, 2.4)) { /* proud postal pilot */ }
+          }
+          break;
+        }
+        case 'dot': {
+          const s = ev.ship, i = idxOf(s);
+          const mat = shipMatrices[i];
+          if (mat) {
+            const lp = [(rndFx() - 0.5) * 5, 1.6 + rndFx() * 4.2, (rndFx() - 0.5) * 2.2];
+            const wp = M.point(mat, lp);
+            spawnPuff(wp[0], wp[1], wp[2], 0.2, 1.3, 0.2, { life: 0.55, s0: 0.3, s1: 1.25, alpha: 0.78, cell: 3, drag: 0.8, windMul: 0.4, lift: 0.8, color: C('#ffe4a0'), colorEnd: C('#ff5e24'), fadeIn: 0.02, fadePow: 0.9 });
+            spawnPuff(wp[0], wp[1] + 0.4, wp[2], 0.3, 1.2, 0.3, { life: 1.0, s0: 0.28, s1: 1.35, alpha: 0.46, cell: 0, drag: 0.7, windMul: 0.6, lift: 0.75, color: C('#3b2d44'), colorEnd: C('#231a2e'), fadeIn: 0.08 });
+            spawnFloater('-' + ev.damage, wp[0], wp[1] + 1.2, wp[2], 'floater--burn', { life: 0.78, vy: 1.9, scale: 0.8 });
+          }
+          tryBubble(i, 'burn', 'fire', 2, 1.6, 0.5, 3.2);
+          break;
+        }
+        case 'statusApplied': {
+          const s = ev.ship, i = idxOf(s);
+          const st = ev.status;
+          const labels = { burn: 'BURN!', slow: 'SLOWED!', mark: 'MARKED!' };
+          const cls = { burn: 'floater--burn', slow: 'floater--status', mark: 'floater--mark' };
+          const mat = shipMatrices[i];
+          if (mat) {
+            const wp = M.point(mat, [0.4, 9.5, 0]);
+            spawnFloater(labels[st] || st.toUpperCase(), wp[0], wp[1] + 1.6, wp[2], cls[st] || 'floater--status', { life: 1.05, vy: 2.0, scale: 0.95 });
+          }
+          const cat = st;
+          const kind = st === 'burn' ? 'fire' : st === 'slow' ? 'slow' : st === 'mark' ? 'mark' : 'info';
+          bubbleTimes[i + ':' + cat] = -99;
+          tryBubble(i, cat, kind, 2, 1.8, 0.9, 0.4);
+          AM.Audio.play.status(st);
+          break;
+        }
+        case 'immune': {
+          const s = ev.ship, i = idxOf(s);
+          const mat = shipMatrices[i];
+          if (mat) {
+            const wp = M.point(mat, [0.4, 9.5, 0]);
+            spawnFloater('IMMUNE', wp[0], wp[1] + 1.5, wp[2], 'floater--immune', { life: 0.95, vy: 1.8, scale: 0.9 });
+          }
+          tryBubble(i, 'immune', 'immune', 2, 1.6, 0.65, 1.8);
+          AM.Audio.play.immune();
+          break;
+        }
+        case 'ram': {
+          const ai = idxOf(ev.attacker), ti = idxOf(ev.target);
+          const hx = ev.x, hy = (ev.y || FLIGHT_Y + 0.5), hz = ev.z;
+          const strong = !!ev.bow;
+          spawnSparks(hx, hy + 0.8, hz, strong ? 26 : 8, strong ? 9.5 : 5.2, scaleC(C('#ffca78'), 1.3), strong ? 1.2 : 0.9);
+          spawnDebris(hx, hy + 0.8, hz, strong ? 16 : 5, strong ? 8.2 : 4.2, null, { size: strong ? 1.0 : 0.7 });
+          for (let k = 0; k < (strong ? 4 : 2); k++) {
+            spawnPuff(hx + (rndFx() - 0.5) * 1.4, hy + 0.5 + rndFx(), hz + (rndFx() - 0.5) * 1.4, (rndFx() - 0.5) * 3, 1.1 + rndFx(), (rndFx() - 0.5) * 3, {
+              life: 0.8, s0: 0.5, s1: 2.2, alpha: strong ? 0.7 : 0.45, cell: rndFx() < 0.5 ? 0 : 1,
+              drag: 0.9, windMul: 0.5, lift: 0.5, color: C('#f4dcc6'), colorEnd: C('#b49ab8'), fadeIn: 0.04
+            });
+          }
+          if (strong) {
+            sparks.push({ x: hx, y: hy + 0.8, z: hz, vx: 0, vy: 0, vz: 0, age: 0, life: 0.22, size: 8.5, color: scaleC(C('#ffd590'), 1.4), drag: 0, grav: 0, flash: true });
+            cam.shake = Math.min(1.35, Math.max(cam.shake, ev.strong ? 0.85 : 0.55));
+            hitstop = Math.max(hitstop, 0.075);
+            slowmoT = Math.max(slowmoT, 0.12);
+            AM.Audio.play.ram(true);
+            showBubble(ai, pickLine('ram'), 'attack', 3, 1.7);
+            if (ev.target.alive) showBubble(ti, pickLine('rammed'), 'hurt', 2, 1.6);
+            spawnFloater('-' + ev.damage, hx, hy + 1.9, hz, 'floater--crit', { life: 1.1, vy: 2.4 });
+          } else {
+            cam.shake = Math.min(1.25, Math.max(cam.shake, 0.2));
+            AM.Audio.play.ram(false);
+            if (ev.damage >= 4) spawnFloater('-' + ev.damage, hx, hy + 1.5, hz, 'floater--dmg', { life: 0.8, vy: 2.0, scale: 0.85 });
+          }
+          break;
+        }
+        case 'ramBump': {
+          if (ev.force > 4.5) {
+            spawnSparks(ev.x, (ev.y || FLIGHT_Y + 0.5) + 0.7, ev.z, 5, 4.2, scaleC(C('#ffd08a'), 1.2), 0.8);
+            spawnDebris(ev.x, ev.y || FLIGHT_Y + 0.5, ev.z, 2, 3.2, null, { size: 0.55 });
+            cam.shake = Math.min(1.25, Math.max(cam.shake, 0.09));
+            AM.Audio.play.ram(false);
+          }
+          break;
+        }
+        case 'ramCry': {
+          const i = idxOf(ev.ship);
+          showBubble(i, pickLine('ram'), 'attack', 2, 1.4);
+          break;
+        }
+        case 'evadeAI': {
+          const i = idxOf(ev.ship);
+          tryBubble(i, 'evade', 'boost', 1, 1.3, 0.7, 1.4);
+          break;
+        }
+        case 'boost': {
+          const s = ev.ship, i = idxOf(s);
+          const f = shipForward(s), sb = shipStarboard(s);
+          const mat = shipMatrices[i];
+          if (mat) {
+            const p1 = M.point(mat, [-6.5, 0.6, 2.88]), p2 = M.point(mat, [-6.5, 0.6, -2.88]);
+            for (const pp of [p1, p2]) {
+              for (let k = 0; k < 3; k++) {
+                spawnPuff(pp[0], pp[1], pp[2], -f[0] * (4.5 + rndFx() * 3), 0.4 + rndFx() * 0.6, -f[1] * (4.5 + rndFx() * 3), {
+                  life: 0.45 + rndFx() * 0.25, s0: 0.35, s1: 1.45, alpha: 0.6, cell: 1, drag: 1.5, windMul: 0.3, lift: 0.25,
+                  color: C('#fff7ef'), colorEnd: C('#cdb9e6'), fadeIn: 0.03, fadePow: 1.15
+                });
+              }
+            }
+            const wp = M.point(mat, [-5.5, 0.6, 0]);
+            spawnSparks(wp[0], wp[1], wp[2], 8, 5.5, scaleC(C('#8fe7ff'), 1.3), 0.8);
+          }
+          cam.shake = Math.min(1.25, Math.max(cam.shake, idx === 0 ? 0.18 : 0.1));
+          AM.Audio.play.boost();
+          tryBubble(i, 'boost', 'boost', 2, 1.35, 0.7, 2.6);
+          if (idx === 0) spawnFloater('BOOST!', s.x, s.y + 6.2, s.z, 'floater--boost', { life: 0.7, vy: 2.6, scale: 0.85 });
+          break;
+        }
+        case 'boostDenied': {
+          if (idx === 0) {
+            AM.Audio.play.denied();
+            spawnFloater(ev.energy < 40 ? 'NO BOOST!' : 'NOT READY', ev.ship.x, ev.ship.y + 6.0, ev.ship.z, 'floater--boost', { life: 0.75, vy: 2.0, scale: 0.75 });
+          }
+          break;
+        }
+        case 'skill': {
+          const s = ev.ship, i = idxOf(s);
+          const mat = shipMatrices[i];
+          if (mat) {
+            const wp = M.point(mat, [0.4, 4.0, 0]);
+            sparks.push({ x: wp[0], y: wp[1], z: wp[2], vx: 0, vy: 0, vz: 0, age: 0, life: 0.5, size: 13, color: scaleC(C('#ffe1a0'), 1.4), drag: 0, grav: 0, flash: true });
+            spawnSparks(wp[0], s.y + 2.0, wp[2], 26, 9.5, scaleC(C('#ffd489'), 1.35), 1.15);
+            for (let k = 0; k < 6; k++) {
+              const a = (k / 6) * TAU;
+              spawnPuff(s.x + Math.cos(a) * 2.4, s.y + 1.8 + rndFx(), s.z + Math.sin(a) * 2.4, Math.cos(a) * 3, 0.6, Math.sin(a) * 3, {
+                life: 0.6, s0: 0.4, s1: 1.5, alpha: 0.5, cell: 3, drag: 1.2, windMul: 0.3, lift: 0.4, color: C('#ffe9b0'), colorEnd: C('#e6a86a'), fadeIn: 0.04
+              });
+            }
+          }
+          cam.shake = Math.min(1.25, Math.max(cam.shake, 0.32));
+          AM.Audio.play.skill();
+          const sCat = ev.id === 'express' ? 'skill_mail' : ev.id === 'ram' ? 'skill_bulwark' : 'skill_tempest';
+          showBubble(i, pickLine(sCat), 'skill', 3, 2.0);
+          announce(s.def.skillName, 'gold small', 1.15);
+          break;
+        }
+        case 'buffEnd': break;
+        case 'ammoSwitch': {
+          if (idx === 0) {
+            AM.Audio.play.ammo();
+            const a = G.AMMO[ev.ammo];
+            spawnFloater(a.name, ev.ship.x, ev.ship.y + 6.0, ev.ship.z, 'floater--boost', { life: 0.85, vy: 2.2, scale: 0.72 });
+            bubbleTimes[0 + ':ammo'] = -99;
+          }
+          break;
+        }
+        case 'lowHp': {
+          const i = idxOf(ev.ship);
+          showBubble(i, pickLine('low'), 'hurt', 2, 1.9);
+          break;
+        }
+        case 'boundary': {
+          if (idx === 0) spawnFloater('RETURN TO ARENA!', ev.ship.x, ev.ship.y + 6.2, ev.ship.z, 'floater--boost', { life: 1.1, vy: 1.6, scale: 0.8 });
+          break;
+        }
+        case 'shellDrop': {
+          // กระสุนยิงพลาดร่วงพ้นแนวเรือ → ควัน/ประกายจาง ๆ ให้เห็นวิถีโค้งชัดขึ้น
+          const ai = ev.ammoIndex || 0;
+          const col = AMMO_VIS[ai] ? AMMO_VIS[ai].glowCol : scaleC(C('#ffcf8a'), 1.1);
+          spawnPuff(ev.x, ev.y, ev.z, 0.15, 0.35, 0.15, {
+            life: 0.5, s0: 0.2, s1: 1.0, alpha: 0.46, cell: ai === 1 ? 3 : 0, drag: 1.2, windMul: 0.6, lift: 0.3,
+            color: col, colorEnd: C('#7a5a8e'), fadeIn: 0.03
+          });
+          spawnSparks(ev.x, ev.y, ev.z, 3, 2.0, col, 0.5);
+          break;
+        }
+        case 'sinkStart': {
+          const i = idxOf(ev.ship), wi = 1 - i;
+          const mat = shipMatrices[i];
+          const c = mat ? M.point(mat, [0.4, 3.0, 0]) : [ev.ship.x, FLIGHT_Y, ev.ship.z];
+          fireBurst(c[0], c[1], c[2], 2.4);
+          const c2 = mat ? M.point(mat, [-4.0, 2.0, 1.2]) : c;
+          fireBurst(c2[0], c2[1], c2[2], 1.6);
+          spawnDebris(c[0], c[1] + 1.5, c[2], 42, 11.5, [
+            C('#8c5636'), C('#a3683f'), C('#5c3830'), C('#d19a52'), C('#3c2a3a'), C('#e0763f'), C('#f1dfbf'), C('#70437b')
+          ], { size: 1.05, vx: ev.ship.vx * 0.5, vz: ev.ship.vz * 0.5 });
+          cam.shake = 1.25;
+          hitstop = Math.max(hitstop, 0.12);
+          slowmoT = 1.2;
+          AM.Audio.play.boom(1.25);
+          announce('K.O.!', 'danger', 1.9);
+          showBubble(i, pickLine('dead'), 'hurt', 3, 2.3);
+          if (wi >= 0) {
+            scheduled.push({ at: sim.time + 0.75, fn: () => { if (!mpIsLobbyLike()) showBubble(wi, pickLine('kill'), 'kill', 3, 2.2); } });
+          }
+          break;
+        }
+        case 'sinkExplosion': {
+          const s = ev.ship, i = idxOf(s);
+          const mat = shipMatrices[i];
+          if (mat) {
+            const wp = M.point(mat, ev.local);
+            fireBurst(wp[0], wp[1], wp[2], 0.85 + (ev.size || 0.6) * 0.5);
+            spawnDebris(wp[0], wp[1], wp[2], 5, 6.5, null, { size: 0.8, vx: s.vx * 0.5, vz: s.vz * 0.5 });
+            cam.shake = Math.min(1.25, Math.max(cam.shake, 0.28));
+            if (phase !== 'result') AM.Audio.play.boom(0.55);
+          }
+          break;
+        }
+        case 'roundOver': {
+          cancelPlayerCharge();
+          setPhase('roundOver');
+          roundOverT = 0; resultShown = false;
+          slowmoT = Math.max(slowmoT, 1.15);
+          break;
+        }
+        case 'skillDenied': {
+          if (ev.ship === sim.ships[0]) {
+            AM.Audio.play.denied();
+            spawnFloater('SKILL COOLDOWN', ev.ship.x, ev.ship.y + 6.0, ev.ship.z, 'floater--boost', { life: 0.75, vy: 2.0, scale: 0.7 });
+          }
+          break;
+        }
+        default: break;
+      }
+    }
+  }
+
+  /* ── Simulation stepping & phases ───────────────────────── */
+
+  function updatePhase(dtReal) {
+    if (phase === 'countdown') {
+      countdownT -= dtReal;
+      const n = countdownT > 2.7 ? 3 : countdownT > 1.7 ? 2 : countdownT > 0.7 ? 1 : 0;
+      if (n !== lastCountNum) {
+        lastCountNum = n;
+        showCountdownNumber(n);
+        if (n === 0) return;
+      }
+    } else if (phase === 'roundOver' || phase === 'result') {
+      if (sim.over) roundOverT += dtReal;
+      if (!resultShown && roundOverT >= 3.05) {
+        resultShown = true;
+        showResult();
+      }
+    }
+    // scheduled bubbles
+    if (sim) {
+      for (let i = scheduled.length - 1; i >= 0; i--) {
+        if (sim.time >= scheduled[i].at) {
+          const item = scheduled.splice(i, 1)[0];
+          try { item.fn(); } catch (e) { /* ignore */ }
+        }
+      }
+    }
+    // announce hide
+    if (announceUntil > 0 && state.t > announceUntil) {
+      announceUntil = 0;
+      dom.announce.classList.remove('is-visible');
+    }
+  }
+
+  function showResult() {
+    const p = sim.ships[0], e = sim.ships[1];
+    const win = sim.winner === p;
+    const mpMatch = mp.active && mp.inMatch;
+    setPhase('result');
+    dom.resultKicker.textContent = win ? 'VICTORY · SKY POST PREVAILS' : 'DEFEAT · MAIL LOST IN THE CLOUDS';
+    dom.resultTitle.textContent = win ? 'VICTORY!' : 'DEFEATED!';
+    if (mpMatch) {
+      const oppName = mp.oppNick || 'คู่ต่อสู้';
+      dom.resultSub.textContent = win
+        ? 'ยิง ' + oppName + ' (' + e.def.name + ') ร่วงลงสู่ทะเลเมฆ!'
+        : oppName + ' (' + e.def.name + ') เป็นฝ่ายชนะ — กด Enter เพื่อขอสู้ใหม่อีกครั้ง!';
+      const rl = dom.btnRematch.querySelector('span');
+      if (rl) rl.textContent = 'สู้ใหม่อีกครั้ง';
+      const cl = dom.btnChangeShip.querySelector('span');
+      if (cl) cl.textContent = 'กลับห้องเลือกเรือ';
+      mp.rematchPending = false;
+    } else {
+      dom.resultSub.textContent = win
+        ? 'ส่งจดหมายถึงเป้าหมายสำเร็จ! Corsair ' + e.def.name + ' ร่วงลงสู่ทะเลเมฆ'
+        : 'เรือของคุณถูกยิงร่วง Corsair ' + e.def.name + ' ยังครองท้องฟ้าอยู่ — ลองใหม่อีกครั้ง!';
+      const rl = dom.btnRematch.querySelector('span');
+      if (rl) rl.textContent = 'สู้ใหม่อีกครั้ง';
+      const cl = dom.btnChangeShip.querySelector('span');
+      if (cl) cl.textContent = 'เปลี่ยนเรือ';
+    }
+    const st = p.stats;
+    const acc = st.shots > 0 ? Math.round((st.hits / st.shots) * 100) : 0;
+    const boxes = [
+      ['เวลารบ', Math.round(sim.roundTime) + '<small>วิ</small>'],
+      ['ดาเมจที่ทำได้', Math.round(st.dealt).toString()],
+      ['ความแม่นยำ', acc + '<small>%</small>'],
+      ['กระสุนที่ยิง', st.shots.toString()],
+      ['พุ่งชนสำเร็จ', st.rams.toString() + '<small>ครั้ง</small>'],
+      ['ใช้ Boost', st.boosts.toString() + '<small>ครั้ง</small>']
+    ];
+    dom.resultStats.innerHTML = boxes.map(([label, val]) => '<div class="rs-box"><span>' + label + '</span><strong>' + val + '</strong></div>').join('');
+    dom.resultScreen.querySelector('.result-card').classList.toggle('is-defeat', !win);
+    dom.resultScreen.hidden = false;
+    if (win) AM.Audio.play.victory(); else AM.Audio.play.defeat();
+  }
+
+  function mpHostStepping() { return mp.active && mp.role === 'host' && mp.inMatch; }
+  function mpGuestStepping() { return mp.active && mp.role === 'guest' && mp.inMatch; }
+
+  function stepSimulation(dtReal) {
+    // hitstop / slowmo
+    let dtSim = dtReal;
+    if (hitstop > 0) {
+      hitstop -= dtReal;
+      dtSim = 0;
+    } else if (slowmoT > 0) {
+      slowmoT -= dtReal;
+      dtSim *= 0.34;
+    }
+    if (mpIsLobbyLike()) {
+      sim.attract(dtReal);
+      return;
+    }
+    // ── guest: ไม่จำลองเกมเอง รับ snapshot จาก host แล้ว extrapolate ระหว่างรอ ──
+    if (mpGuestStepping()) {
+      if (phase === 'countdown') return; // ตำแหน่ง/timer มาจาก snapshot ของ host
+      mpGuestAdvance(dtReal, dtSim);
+      return;
+    }
+    if (phase === 'countdown') {
+      sim.step(dtReal, null, { frozen: true });
+      return;
+    }
+    if (phase === 'fight' || phase === 'roundOver' || phase === 'result') {
+      if (dtSim <= 0) return;
+      if (!sim.over) {
+        if (phase === 'fight') {
+          if (mpHostStepping()) {
+            const myInput = buildPlayerInput();
+            if (state.t - mp.lastInputAt > 0.6) mpNeutralizeGuestInput(); // กันเรือค้างถ้าข้อมูล guest ขาดหาย
+            sim.step(dtSim, myInput, { p2: mp.guestInput });
+          } else if (debugAuto) sim.step(dtSim, null, { autoPlayer: true });
+          else sim.step(dtSim, buildPlayerInput(), {});
+          // debug/QA: สั่งจบรอบจากในสเต็ปเดียวกับ event (ไม่ให้ event ถูกล้าง)
+          if (mp.debugKillIdx >= 0 && !sim.over) {
+            const vi = mp.debugKillIdx; mp.debugKillIdx = -1;
+            const victim = sim.ships[vi];
+            if (victim && victim.alive) sim.applyDamage(victim, 99999, 'debug', sim.ships[1 - vi]);
+          }
+        }
+      } else {
+        sim.step(dtSim, null, {});
+      }
+      // host: เก็บ event ไว้ส่งให้ guest พร้อม snapshot ถัดไป (ก่อน handleEvents จะล้าง sim.events)
+      if (mpHostStepping() && sim.events.length) {
+        for (let i = 0; i < sim.events.length; i++) mp.eventQueue.push(AM.Net.serializeEvent(sim.events[i], sim));
+      }
+    }
+  }
+
+  /* ── Camera ─────────────────────────────────────────────── */
+
+  function updateCamera(dt) {
+    const t = state.t;
+    let wantYaw, wantPitch, wantDist, tx, ty, tz;
+    const lobbyLike = mpIsLobbyLike();
+    if (lobbyLike) {
+      wantYaw = 0.52 + Math.sin(t * 0.085) * 0.5;
+      wantPitch = 0.23 + Math.sin(t * 0.11 + 0.5) * 0.03;
+      wantDist = 34.5;
+      tx = 0; tz = 0; ty = 9.2;
+    } else {
+      const p = sim.ships[0], e = sim.ships[1];
+      tx = p.x * 0.55 + e.x * 0.45 + p.vx * 0.15;
+      tz = p.z * 0.55 + e.z * 0.45 + p.vz * 0.15;
+      ty = 9.0;
+      const sep = Math.hypot(p.x - e.x, p.z - e.z);
+      // จอแนวตั้ง (aspect < 1) มุมมองกว้างน้อยลง → ถอยกล้องออกเพื่อให้เห็นเรือทั้งสองลำ
+      const aspectBoost = state.aspect < 1 ? clamp(1.02 / state.aspect, 1, 2.2) : 1;
+      wantYaw = 0.52 + cam.yawOff;
+      wantPitch = clamp(0.335 + cam.pitchOff, 0.12, 0.9);
+      wantDist = clamp((20.5 + sep * 0.74) * aspectBoost, 27 * Math.min(aspectBoost, 1.5), 43 * aspectBoost) * cam.zoom;
+    }
+    cam.yaw = damp(cam.yaw, wantYaw, lobbyLike ? 1.5 : 3.0, dt);
+    cam.pitch = damp(cam.pitch, wantPitch, 2.6, dt);
+    cam.dist = damp(cam.dist, wantDist, 2.8, dt);
+    cam.tx = damp(cam.tx, tx, 3.8, dt);
+    cam.ty = damp(cam.ty, ty, 2.4, dt);
+    cam.tz = damp(cam.tz, tz, 3.8, dt);
+
+    const boosting = (phase === 'fight' || phase === 'roundOver') && sim.ships[0].alive && sim.ships[0].boosting;
+    cam.fovKick = damp(cam.fovKick, boosting ? 3.6 : 0, 5.0, dt);
+    const fovRad = (44 + cam.fovKick) * PI / 180;
+    const tanHalf = Math.tan(fovRad / 2);
+
+    cam.shake = damp(cam.shake, 0, 6.2, dt);
+    const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+    const target = [cam.tx, cam.ty, cam.tz];
+    let eye = [cam.tx + Math.sin(cam.yaw) * cp * cam.dist, cam.ty + sp * cam.dist, cam.tz + Math.cos(cam.yaw) * cp * cam.dist];
+    let fwd = V.norm(V.sub(target, eye));
+    let right = V.norm(V.cross(fwd, [0, 1, 0]));
+    let up = V.cross(right, fwd);
+    if (cam.shake > 0.002) {
+      const sh = Math.min(1.3, cam.shake);
+      const sx = (Math.sin(t * 91 + 1.3) * 0.6 + Math.sin(t * 53 + 0.2) * 0.4) * sh * 0.42;
+      const sy = (Math.cos(t * 83 + 0.7) * 0.6 + Math.sin(t * 61 + 1.1) * 0.4) * sh * 0.32;
+      eye = [eye[0] + right[0] * sx + up[0] * sy, eye[1] + right[1] * sx + up[1] * sy, eye[2] + right[2] * sx + up[2] * sy];
+      fwd = V.norm(V.sub(target, eye));
+      right = V.norm(V.cross(fwd, [0, 1, 0]));
+      up = V.cross(right, fwd);
+    }
+    const view = M.lookAt(eye, target, [0, 1, 0]);
+    const proj = M.perspective(fovRad, state.aspect, 0.1, 900);
+    state.eye = eye; state.fwd = fwd; state.right = right; state.up = up;
+    state.viewProj = M.mul(proj, view);
+    state.tanHalf = tanHalf; state.camDist = cam.dist;
+  }
+
+  /* ── Ship transforms & world updates ────────────────────── */
+
+  function computeShipMatrices() {
+    for (let i = 0; i < 2; i++) {
+      const s = sim.ships[i];
+      if (!s || s.gone) { shipMatrices[i] = null; continue; }
+      const extraRoll = s.dying ? s.sinkRollDir * Math.min(1.6, s.sinkT * 0.62) : 0;
+      shipMatrices[i] = M.mulAll(
+        M.t(s.x, s.y, s.z), M.ry(s.hdg), M.rz(s.pitchVis), M.rx(s.rollVis + extraRoll), M.s(SHIP_SCALE)
+      );
+    }
+  }
+
+  function updateVisuals(dt) {
+    // island models keep bobbing
+    for (let i = 0; i < islands.length; i++) {
+      const isl = islands[i];
+      const y = isl.pos[1] + Math.sin(state.t * isl.bobSpeed + isl.phase) * isl.bobAmp;
+      isl._model = M.mulAll(M.t(isl.pos[0], y, isl.pos[2]), M.ry(isl.rotY), M.rz(Math.sin(state.t * 0.23 + isl.phase) * 0.012));
+    }
+    // visual ship anims
+    for (let i = 0; i < 2; i++) {
+      const s = sim.ships[i], vis = i === 0 ? playerVisual : enemyVisual;
+      if (!vis) continue;
+      const spd = Math.hypot(s.vx, s.vz);
+      vis.s.propTarget = s.alive ? (s.boosting ? 20 : 6.2 + spd * 0.38) : 1.4;
+      AM.updateShipAnim(vis, dt, state.t);
+    }
+    computeShipMatrices();
+    // exhaust / status / boost visual emitters
+    if (phase !== 'paused') {
+      for (let i = 0; i < 2; i++) {
+        const s = sim.ships[i], vis = i === 0 ? playerVisual : enemyVisual, mat = shipMatrices[i];
+        if (!mat || !vis) continue;
+        // funnel steam
+        const rate = s.alive ? (mpIsLobbyLike() ? 3.0 : (s.boosting ? 9.0 : 5.6)) : 0;
+        for (let k = 0; k < 2; k++) {
+          const accIdx = i * 2 + k;
+          if (rate > 0) {
+            funnelAcc[accIdx] += rate * dt;
+            while (funnelAcc[accIdx] >= 1) {
+              funnelAcc[accIdx] -= 1;
+              const p = M.point(mat, vis.funnels[k].localMouth);
+              spawnPuff(p[0], p[1] + 0.1, p[2], s.vx * 0.2 + (rndFx() - 0.5) * 0.35, 1.35 + rndFx() * 0.55, s.vz * 0.2 + (rndFx() - 0.5) * 0.35, {
+                life: 3.6 + rndFx() * 1.4, s0: 0.36 + rndFx() * 0.12, s1: 1.95 + rndFx() * 0.75,
+                alpha: 0.56 + rndFx() * 0.1, cell: rndFx() < 0.2 ? 2 : (rndFx() < 0.52 ? 0 : 1),
+                drag: 0.55, windMul: 1.0, lift: 0.45, swirl: 0.45,
+                color: C('#fffbf4'), colorEnd: mixC(C('#f1c5a6'), C('#c6b0e6'), 0.5)
+              });
+            }
+          }
+        }
+        // burning status FX
+        if (s.alive && s.status.burn > 0) {
+          burnAcc[i] += dt * 30;
+          while (burnAcc[i] >= 1) {
+            burnAcc[i] -= 1;
+            const lp = [-3.5 + rndFx() * 7.5, 1.2 + rndFx() * 4.8, (rndFx() - 0.5) * 2.4];
+            const wp = M.point(mat, lp);
+            const big = rndFx() < 0.4;
+            spawnPuff(wp[0], wp[1], wp[2], s.vx * 0.25 + (rndFx() - 0.5) * 0.7, 1.2 + rndFx() * 1.1, s.vz * 0.25 + (rndFx() - 0.5) * 0.7, {
+              life: 0.45 + rndFx() * 0.3, s0: 0.22, s1: big ? 1.25 : 0.95, alpha: 0.85, cell: rndFx() < 0.5 ? 3 : 0,
+              drag: 0.9, windMul: 0.4, lift: 0.9, swirl: 0.5, color: C('#fff0ae'), colorEnd: C('#ff5a22'), fadeIn: 0.03, fadePow: 0.9, rotVel: 1.2
+            });
+            if (rndFx() < 0.25) {
+              spawnPuff(wp[0], wp[1] + 0.4, wp[2], 0.3, 1.2, 0.3, {
+                life: 1.25, s0: 0.25, s1: 1.35, alpha: 0.45, cell: 0, drag: 0.6, windMul: 0.7, lift: 0.8,
+                color: C('#3b2d44'), colorEnd: C('#231a2e'), fadeIn: 0.1
+              });
+            }
+          }
+        }
+        // slow status: purple tar vapours & bubbles around the hull
+        if (s.alive && s.status.slow > 0) {
+          slowAcc[i] += dt * 9;
+          while (slowAcc[i] >= 1) {
+            slowAcc[i] -= 1;
+            const lp = [-3.2 + rndFx() * 6.4, 0.4 + rndFx() * 1.6, (rndFx() - 0.5) * 2.4];
+            const wp = M.point(mat, lp);
+            spawnPuff(wp[0], wp[1], wp[2], s.vx * 0.3 + (rndFx() - 0.5) * 0.5, 0.5 + rndFx() * 0.5, s.vz * 0.3 + (rndFx() - 0.5) * 0.5, {
+              life: 0.9 + rndFx() * 0.5, s0: 0.22, s1: 0.95 + rndFx() * 0.3, alpha: 0.42, cell: 0,
+              drag: 0.8, windMul: 0.5, lift: 0.45, color: C('#7b56c4'), colorEnd: C('#3a2860'), fadeIn: 0.08
+            });
+          }
+        } else slowAcc[i] = 0;
+        // low HP damage smoke
+        if (s.alive && s.hp / s.maxHp < 0.4) {
+          damageAcc[i] += dt * (s.hp / s.maxHp < 0.2 ? 8.5 : 4.2);
+          while (damageAcc[i] >= 1) {
+            damageAcc[i] -= 1;
+            const lp = [-2.5 + rndFx() * 5, 1.5 + rndFx() * 2.2, (rndFx() - 0.5) * 1.6];
+            const wp = M.point(mat, lp);
+            spawnPuff(wp[0], wp[1], wp[2], s.vx * 0.2 + (rndFx() - 0.5) * 0.4, 1.3 + rndFx() * 0.8, s.vz * 0.2 + (rndFx() - 0.5) * 0.4, {
+              life: 1.4 + rndFx() * 0.8, s0: 0.3, s1: 1.8, alpha: 0.5, cell: rndFx() < 0.5 ? 0 : 1,
+              drag: 0.55, windMul: 0.9, lift: 0.65, color: C('#4e3d58'), colorEnd: C('#2a1f35'), fadeIn: 0.1, fadePow: 1.05
+            });
+            if (rndFx() < 0.25) spawnSparks(wp[0], wp[1], wp[2], 2, 3.0, scaleC(C('#ffb054'), 1.25), 0.7);
+          }
+        }
+        // sinking: continuous fire & black smoke
+        if (s.dying && !s.gone) {
+          sinkAcc[i] += dt * 24;
+          while (sinkAcc[i] >= 1) {
+            sinkAcc[i] -= 1;
+            const lp = [-5 + rndFx() * 10, 0.5 + rndFx() * 5.5, (rndFx() - 0.5) * 2.4];
+            const wp = M.point(mat, lp);
+            spawnPuff(wp[0], wp[1], wp[2], s.vx * 0.3 + (rndFx() - 0.5) * 1.2, 1.5 + rndFx() * 1.8, s.vz * 0.3 + (rndFx() - 0.5) * 1.2, {
+              life: 1.5 + rndFx() * 1.2, s0: 0.45, s1: 2.2 + rndFx() * 0.8, alpha: 0.58, cell: rndFx() < 0.5 ? 0 : 1,
+              drag: 0.55, windMul: 0.8, lift: 0.75, color: C('#33263e'), colorEnd: C('#1c1428'), fadeIn: 0.08
+            });
+            if (rndFx() < 0.55) {
+              spawnPuff(wp[0], wp[1], wp[2], (rndFx() - 0.5) * 1.5, 1.6 + rndFx() * 1.4, (rndFx() - 0.5) * 1.5, {
+                life: 0.5 + rndFx() * 0.3, s0: 0.38, s1: 1.55, alpha: 0.85, cell: rndFx() < 0.5 ? 3 : 1,
+                drag: 0.9, windMul: 0.4, lift: 0.9, color: C('#fff0ae'), colorEnd: C('#ff5a22'), fadeIn: 0.03, fadePow: 0.9
+              });
+            }
+          }
+        }
+        // boosting jets
+        if (s.alive && s.boosting) {
+          for (let k = 0; k < 2; k++) {
+            if (rndFx() < dt * 26) {
+              const pp = M.point(mat, [-6.6, 0.6, k === 0 ? 2.88 : -2.88]);
+              const f = shipForward(s);
+              spawnPuff(pp[0], pp[1], pp[2], -f[0] * 5 + s.vx * 0.4, 0.3 + rndFx() * 0.5, -f[1] * 5 + s.vz * 0.4, {
+                life: 0.38, s0: 0.3, s1: 1.1, alpha: 0.5, cell: 1, drag: 1.4, windMul: 0.3, lift: 0.2,
+                color: C('#fff8ee'), colorEnd: C('#c5b4ea'), fadeIn: 0.02
+              });
+            }
+          }
+        }
+        // stern contrail: หางไอน้ำ/ลมจากท้ายเรือทั้งสองลำ ยาวตามความเร็ว (ชัดขึ้นตอน Boost)
+        if (!mpIsLobbyLike() && s.alive && !s.dying) {
+          const spd = Math.hypot(s.vx, s.vz);
+          const boost = s.boosting ? 1 : 0;
+          const rate = 8 + spd * 2.0 + boost * 12;
+          const f = shipForward(s);
+          for (let k = 0; k < 2; k++) {
+            const wIdx = i * 2 + k;
+            wakeAcc[wIdx] += rate * dt;
+            while (wakeAcc[wIdx] >= 1) {
+              wakeAcc[wIdx] -= 1;
+              const lp = [-6.85 - boost * 0.5, 0.68, k === 0 ? 2.88 : -2.88];
+              const pp = M.point(mat, lp);
+              spawnPuff(pp[0], pp[1], pp[2],
+                -f[0] * (0.9 + boost * 2.2) + s.vx * 0.2 + (rndFx() - 0.5) * 0.4,
+                0.12 + rndFx() * 0.2 + boost * 0.25,
+                -f[1] * (0.9 + boost * 2.2) + s.vz * 0.2 + (rndFx() - 0.5) * 0.4,
+                {
+                  life: (boost ? 1.15 : 1.5) + rndFx() * 0.45,
+                  s0: boost ? 0.36 : 0.28,
+                  s1: (boost ? 1.35 : 1.15) + rndFx() * 0.4,
+                  alpha: boost ? 0.56 : 0.4,
+                  cell: rndFx() < 0.6 ? 0 : 1,
+                  drag: 1.05, windMul: 0.55, lift: 0.2, swirl: 0.18,
+                  color: boost ? C('#eef6ff') : C('#fff3e2'),
+                  colorEnd: boost ? C('#a9c5ff') : mixC(C('#fff0dd'), C('#c9b9ec'), 0.55),
+                  fadeIn: 0.05, fadePow: 1.15, rotVel: 0.35
+                });
+            }
+          }
+        }
+      }
+    }
+    // projectile trails
+    if (phase !== 'paused') {
+      for (let i = 0; i < sim.projectiles.length; i++) {
+        const p = sim.projectiles[i];
+        p.trailT = (p.trailT || 0) - dt;
+        if (p.trailT <= 0) {
+          // ตามแนววิถีโค้งของกระสุนทุกชนิด; กระสุน PERFECT จะทิ้งหางควันถี่/ใหญ่/ยาวขึ้น
+          const pf = !!p.perfect, pch = p.charge || 0;
+          p.trailT = pf ? 0.012 : (pch > 0.55 ? 0.017 : 0.022);
+          const tm = pf ? 1.65 : (1 + pch * 0.35); // ตัวคูณขนาดควันหาง
+          const lm = pf ? 1.35 : (1 + pch * 0.2);  // ตัวคูณอายุควัน
+          const ai = p.ammoIndex || 0;
+          if (ai === 1) {
+            spawnPuff(p.x, p.y, p.z, (rndFx() - 0.5) * 0.5, 0.2, (rndFx() - 0.5) * 0.5, {
+              life: 0.36 * lm, s0: 0.16, s1: 0.64 * tm, alpha: 0.72, cell: 3, drag: 1.2, windMul: 0.3, lift: 0.4, color: C('#ffe6a0'), colorEnd: C('#ff5e24'), fadeIn: 0.02, fadePow: 0.9
+            });
+          } else if (ai === 2) {
+            if (rndFx() < 0.85 || pf) spawnPuff(p.x, p.y, p.z, 0, 0.15, 0, {
+              life: 0.52 * lm, s0: 0.14, s1: 0.6 * tm, alpha: 0.5, cell: 0, drag: 1.0, windMul: 0.3, lift: 0.2, color: C('#5b4190'), colorEnd: C('#2f2350'), fadeIn: 0.04
+            });
+          } else if (ai === 3) {
+            if (rndFx() < 0.82 || pf) spawnPuff(p.x, p.y, p.z, 0, 0.1, 0, {
+              life: 0.34 * lm, s0: 0.13, s1: 0.5 * tm, alpha: 0.46, cell: 3, drag: 1.4, windMul: 0.3, lift: 0.15, color: C('#9af0ff'), colorEnd: C('#6fb8ff'), fadeIn: 0.02
+            });
+          } else if (ai === 0) {
+            if (rndFx() < 0.82 || pf) spawnPuff(p.x, p.y, p.z, 0, 0.1, 0, {
+              life: 0.34 * lm, s0: 0.13, s1: 0.5 * tm, alpha: 0.4, cell: 3, drag: 1.4, windMul: 0.3, lift: 0.15, color: C('#fff0da'), colorEnd: C('#cbb8d6'), fadeIn: 0.02
+            });
+          }
+        }
+      }
+    }
+    updateSmoke(dt);
+    updateSparks(dt);
+    updateDebris(dt);
+    // wreck vent steam
+    if (phase !== 'paused') {
+      ventTimer -= dt;
+      if (ventTimer <= 0) {
+        ventTimer = 3.0 + rndFx() * 2.8;
+        const wreck = world.wrecks[0];
+        const em = wreck.emitters && wreck.emitters[0];
+        if (em) {
+          const p = M.point(wreck.root, em);
+          spawnPuff(p[0] + (rndFx() - 0.5) * 0.5, p[1] + 0.1, p[2] + (rndFx() - 0.5) * 0.5, WIND[0] * 0.3 + 0.3, 1.4 + rndFx() * 0.8, WIND[2] * 0.3, {
+            life: 4.0 + rndFx() * 1.4, s0: 0.55, s1: 3.2, alpha: 0.42, cell: rndFx() < 0.5 ? 0 : 1, drag: 0.35, windMul: 1.0, lift: 0.4, color: C('#fff0de'), colorEnd: C('#eab9b4')
+          });
+        }
+      }
+    }
+  }
+
+  /* ── Overlay projection: bubbles & floaters ─────────────── */
+
+  function projectWorld(x, y, z) {
+    const vp = state.viewProj;
+    if (!vp) return null;
+    const cx = vp[0] * x + vp[4] * y + vp[8] * z + vp[12];
+    const cy = vp[1] * x + vp[5] * y + vp[9] * z + vp[13];
+    const cw = vp[3] * x + vp[7] * y + vp[11] * z + vp[15];
+    if (cw <= 0.08) return null;
+    return { x: (cx / cw * 0.5 + 0.5) * state.width, y: (1 - (cy / cw * 0.5 + 0.5)) * state.height, w: cw };
+  }
+
+  function updateWorldUI(dt) {
+    updateAimUI();
+    // bubbles
+    for (let i = 0; i < 2; i++) {
+      const b = bubbles[i];
+      if (!b) continue;
+      const s = sim.ships[i], mat = shipMatrices[i];
+      if (!b.active) continue;
+      const now = sim.time;
+      const fading = b.until - now;
+      if (now >= b.until || !s || s.gone || mpIsLobbyLike() || !mat) {
+        b.active = false; b.el.classList.remove('is-visible');
+        continue;
+      }
+      const anchor = M.point(mat, [0.4, 19.4, 0]);
+      const p = projectWorld(anchor[0], anchor[1], anchor[2]);
+      if (!p) { b.el.style.opacity = 0; continue; }
+      const bw = b.el.offsetWidth || 160, bh = b.el.offsetHeight || 40;
+      let px = clamp(p.x, bw / 2 + 10, state.width - bw / 2 - 10);
+      let py = clamp(p.y, 104 + bh, state.height - 170);
+      const bob = Math.sin(state.t * 3.2 + i * 2.1) * 3;
+      b.el.style.transform = 'translate3d(' + (px - bw / 2).toFixed(1) + 'px,' + (py - bh + bob - 30).toFixed(1) + 'px,0)';
+      b.el.style.opacity = fading < 0.22 ? clamp(fading / 0.22, 0, 1) : 1;
+      b.el.classList.add('is-visible');
+    }
+    // floaters
+    for (let i = floaters.length - 1; i >= 0; i--) {
+      const f = floaters[i];
+      f.age += dt;
+      if (f.age >= f.life) {
+        if (f.el.parentNode) f.el.parentNode.removeChild(f.el);
+        floaters.splice(i, 1);
+        continue;
+      }
+      f.y += f.vy * dt; f.x += f.vx * dt; f.z += f.vz * dt;
+      f.vy *= Math.exp(-1.8 * dt);
+      const p = projectWorld(f.x, f.y, f.z);
+      if (!p) { f.el.style.opacity = 0; continue; }
+      const tt = f.age / f.life;
+      const pop = f.age < 0.14 ? 1.35 - (f.age / 0.14) * 0.35 : 1.0;
+      const alpha = tt > 0.62 ? clamp((1 - tt) / 0.38, 0, 1) : 1;
+      f.el.style.transform = 'translate3d(' + p.x.toFixed(1) + 'px,' + p.y.toFixed(1) + 'px,0) translate(-50%,-50%) scale(' + (f.scale * pop).toFixed(3) + ')';
+      f.el.style.opacity = alpha.toFixed(3);
+    }
+    // sun bloom
+    const sf = V.dot(SUN_DIR, state.fwd);
+    if (sf > 0.1) {
+      const nx = V.dot(SUN_DIR, state.right) / (sf * state.aspect * state.tanHalf);
+      const ny = V.dot(SUN_DIR, state.up) / (sf * state.tanHalf);
+      const sx = (nx * 0.5 + 0.5) * state.width;
+      const sy = (1 - (ny * 0.5 + 0.5)) * state.height;
+      const edge = Math.max(Math.abs(nx), Math.abs(ny));
+      const vis = smoothstep(0.1, 0.42, sf) * (1 - smoothstep(1.05, 1.7, edge)) * 0.5;
+      dom.sunBloom.style.transform = 'translate(' + sx.toFixed(1) + 'px,' + sy.toFixed(1) + 'px) translate(-50%,-50%) scale(' + (1 + 0.05 * Math.sin(state.t * 0.5)).toFixed(3) + ')';
+      dom.sunBloom.style.opacity = vis.toFixed(3);
+    } else {
+      dom.sunBloom.style.opacity = '0';
+    }
+  }
+
+  /* ── HUD update ─────────────────────────────────────────── */
+
+  let prevGunReady = [true, true, true];
+  let lastStatusHtml = ['', ''];
+  let prevAmmoActive = -1;
+
+  function fmtTime(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  function renderAmmoRow() {
+    dom.ammoRow.innerHTML = G.AMMO.map((a, i) =>
+      '<button type="button" class="ammo-btn' + (i === 0 ? ' is-active' : '') + '" data-ammo="' + i + '">' +
+        '<span class="am-top"><kbd>' + (i + 1) + '</kbd><span class="ammo-name">' + a.name + '</span></span>' +
+        '<small>' + a.short + '</small>' +
+      '</button>'
+    ).join('');
+  }
+
+  function updateHUD(dt) {
+    if (mpIsLobbyLike()) return;
+    const p = sim.ships[0], e = sim.ships[1];
+    const pd = p.def, ed = e.def;
+
+    // HP bars
+    const pPct = clamp(p.hp / p.maxHp, 0, 1) * 100;
+    const ePct = clamp(e.hp / e.maxHp, 0, 1) * 100;
+    dom.hudPHp.style.width = pPct.toFixed(1) + '%';
+    dom.hudEHp.style.width = ePct.toFixed(1) + '%';
+    dom.hudPHpTxt.textContent = Math.ceil(Math.max(0, p.hp)) + ' / ' + p.maxHp;
+    dom.hudEHpTxt.textContent = Math.ceil(Math.max(0, e.hp)) + ' / ' + e.maxHp;
+    dom.hpP.classList.toggle('is-low', p.alive && p.hp / p.maxHp < 0.3);
+    dom.hpE.classList.toggle('is-low', e.alive && e.hp / e.maxHp < 0.3);
+    dom.hudTimer.textContent = fmtTime(sim.roundTime);
+
+    // status chips
+    for (let i = 0; i < 2; i++) {
+      const s = sim.ships[i];
+      let html = '';
+      if (s.alive) {
+        if (s.buff.id && s.buff.time > 0) {
+          const buffKey = s.buff.id === 'express' ? 'express' : s.buff.id === 'ram' ? 'ram' : 'inferno';
+          const nm = s.buff.id === 'express' ? 'EXPRESS' : s.buff.id === 'ram' ? 'CLOUDBREAKER' : 'INFERNO';
+          html += '<span class="st-chip st-chip--' + buffKey + '">' + nm + ' <b>' + s.buff.time.toFixed(1) + '</b></span>';
+        }
+        if (s.status.burn > 0) html += '<span class="st-chip st-chip--burn">BURN <b>' + s.status.burn.toFixed(1) + '</b></span>';
+        if (s.status.slow > 0) html += '<span class="st-chip st-chip--slow">SLOW <b>' + s.status.slow.toFixed(1) + '</b></span>';
+        if (s.status.mark > 0) html += '<span class="st-chip st-chip--mark">MARK <b>' + s.status.mark.toFixed(1) + '</b></span>';
+      }
+      if (html !== lastStatusHtml[i]) {
+        lastStatusHtml[i] = html;
+        (i === 0 ? dom.hudPStatus : dom.hudEStatus).innerHTML = html;
+      }
+    }
+
+    // Boost
+    const boostReady = p.boostEnergy >= 40 && p.boostCd <= 0 && p.boostTimer <= 0;
+    dom.boostFill.style.width = clamp(p.boostEnergy, 0, 100).toFixed(1) + '%';
+    dom.boostBar.classList.toggle('is-boosting', p.boosting);
+    dom.boostBar.classList.toggle('is-empty', p.boostEnergy < 40 && !p.boosting);
+    let bState, bCls;
+    if (p.boosting) { bState = 'BOOSTING!'; bCls = 'is-active'; }
+    else if (p.boostTimer > 0) { bState = 'BOOSTING'; bCls = 'is-active'; }
+    else if (p.boostEnergy < 40) { bState = 'Charging ' + Math.floor(p.boostEnergy) + '%'; bCls = 'is-off'; }
+    else if (p.boostCd > 0) { bState = 'COOLDOWN'; bCls = 'is-off'; }
+    else { bState = 'READY'; bCls = ''; }
+    if (dom.boostState.textContent !== bState) dom.boostState.textContent = bState;
+    dom.boostState.className = 'pl-state ' + bCls;
+    const bSub = p.status.slow > 0 && p.boostEnergy >= 40 ? 'ติด Slow — Boost อ่อนลง!' : 'พลังงาน ' + Math.round(p.boostEnergy) + '% · ใช้ 40';
+    if (dom.boostSub.textContent !== bSub) dom.boostSub.textContent = bSub;
+
+    // Skill
+    const active = p.buff.time > 0;
+    // While cooling the dark ring shrinks (cd remaining => fraction of circle)
+    const cdFrac = active ? 0 : clamp(p.skillCd / pd.skillCd, 0, 1);
+    dom.skillBtn.style.setProperty('--cd', cdFrac.toFixed(3));
+    dom.skillBtn.classList.toggle('is-active', active);
+    dom.skillBtn.classList.toggle('is-cooling', !active && p.skillCd > 0);
+    dom.skillBtn.classList.toggle('is-ready', !active && p.skillCd <= 0);
+    let skState, skCls;
+    if (active) { skState = 'ทำงาน ' + p.buff.time.toFixed(1) + ' วิ'; skCls = 'is-active'; }
+    else if (p.skillCd > 0) { skState = 'คูลดาวน์ ' + p.skillCd.toFixed(1) + ' วิ'; skCls = 'is-cooling'; }
+    else { skState = 'พร้อมใช้!'; skCls = ''; }
+    if (dom.skillState.textContent !== skState) dom.skillState.textContent = skState;
+    dom.skillState.className = 'skill-state ' + skCls;
+    dom.skillGlyph.textContent = active ? '★' : 'F';
+
+    // Guns
+    const gunDefs = [
+      ['port', p.guns.port, pd.reloadSide * pd.reloadMul],
+      ['bow', p.guns.bow, pd.reloadBow * pd.reloadMul],
+      ['star', p.guns.star, pd.reloadSide * pd.reloadMul]
+    ];
+    for (let gi = 0; gi < gunDefs.length; gi++) {
+      const [key, rem, maxReload] = gunDefs[gi];
+      const ui = gunUI[key];
+      const ch = p.charge && p.charge[key];
+      const charging = phase === 'fight' && !!(ch && ch.active);
+      const params = G.CHARGE[key === 'bow' ? 'bow' : 'side'];
+      const ready = rem <= 0.0001;
+      const inPerfect = charging && ch.t >= params.perfectStart && ch.t <= params.perfectEnd;
+      let frac = ready ? 1 : clamp(1 - rem / Math.max(0.12, maxReload), 0, 1);
+      if (charging) frac = clamp(ch.t / params.full, 0.02, 1);
+      ui.fill.style.width = (frac * 100).toFixed(1) + '%';
+      ui.box.classList.toggle('is-reloading', !ready && !charging);
+      ui.box.classList.toggle('is-charging', charging);
+      ui.box.classList.toggle('is-perfect', inPerfect);
+      const txt = charging ? (inPerfect ? 'PING!' : 'CHARGE') : (ready ? 'READY' : rem.toFixed(1) + 's');
+      if (ui.state.textContent !== txt) ui.state.textContent = txt;
+      if (ready && !charging && !prevGunReady[gi]) {
+        ui.box.classList.remove('is-ready-flash');
+        void ui.box.offsetWidth;
+        ui.box.classList.add('is-ready-flash');
+      }
+      prevGunReady[gi] = ready;
+    }
+
+    // Ammo highlight
+    if (prevAmmoActive !== p.ammo) {
+      prevAmmoActive = p.ammo;
+      const btns = dom.ammoRow.querySelectorAll('.ammo-btn');
+      btns.forEach((b, i) => b.classList.toggle('is-active', i === p.ammo));
+    }
+    dom.ammoRow.classList.toggle('is-locked', p.ammoSwitchCd > 0);
+
+    // app FX classes
+    app.classList.toggle('is-boosting', !!p.boosting && phase === 'fight');
+    app.classList.toggle('is-low-hp', phase === 'fight' && p.alive && p.hp / p.maxHp < 0.3);
+    playerHitFlash = Math.max(0, playerHitFlash - dt * 3.2);
+    dom.fxHit.style.opacity = playerHitFlash > 0.01 ? playerHitFlash.toFixed(2) : '0';
+  }
+
+  /* ── Ship key hints: ป้ายติดเรือ บอกปืน/กระสุน/ปุ่ม/ฝั่งซ้ายขวา ── */
+
+  function measureHintSafe() {
+    hintSafeDirty = false;
+    const W = state.width, H = state.height;
+    let top = 10, bottom = H - 10;
+    const duel = document.querySelector('.duel-bar');
+    if (duel) {
+      const r = duel.getBoundingClientRect();
+      if (r.height > 0) top = Math.max(top, r.bottom + 12);
+    }
+    let hudTop = H;
+    for (const sel of ['.pilot-panel', '.weapons-panel']) {
+      const el = document.querySelector(sel);
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height > 0 && r.width > 0) hudTop = Math.min(hudTop, r.top);
+    }
+    if (hudTop < H - 16) bottom = hudTop - 12;
+    // ถ้าพื้นที่ระหว่างแถบบนกับ HUD ล่างเตี้ยกว่า 1 การ์ด (เช่น จอแนวนอนเตี้ยมาก) ค่อยผ่อนเป็นขอบจอ
+    if (bottom - top < 44) { top = 10; bottom = H - 10; }
+    hintSafe = { top, bottom, left: 8, right: W - 8 };
+  }
+
+  function updateShipHints() {
+    const p = sim && sim.ships[0];
+    const active = (phase === 'fight' || phase === 'countdown' || phase === 'roundOver') &&
+      p && p.alive && !p.gone && shipMatrices[0] && state.viewProj && state.width > 0;
+    if (!active) {
+      if (dom.shipHints.classList.contains('is-visible')) dom.shipHints.classList.remove('is-visible');
+      return;
+    }
+    if (hintSafeDirty) measureHintSafe();
+    const W = state.width;
+    const mat = shipMatrices[0];
+    const cw0 = M.point(mat, [0.6, 3.0, 0]);
+    const center = projectWorld(cw0[0], cw0[1], cw0[2]);
+    if (!center) { dom.shipHints.classList.remove('is-visible'); return; }
+
+    const inferno = p.buff.id === 'inferno';
+    const pending = [];
+    for (let k = 0; k < HINT_SPECS.length; k++) {
+      const spec = HINT_SPECS[k], ui = hintUI[spec.key];
+      const wp = M.point(mat, spec.anchor);
+      const a = projectWorld(wp[0], wp[1], wp[2]);
+      if (!a) { ui.root.style.display = 'none'; continue; }
+      if (ui.root.style.display === 'none') ui.root.style.display = '';
+      if (!ui.measured) {
+        ui.cw = ui.key.offsetWidth || 26;
+        ui.ch = ui.key.offsetHeight || 22;
+        ui.measured = true;
+      }
+
+      // ทิศทางจากกลางเรือไปยังจุดปืนบนจอ → ไอคอนอยู่ฝั่งเดียวกับปืนจริง ๆ ของเรือ
+      let dx = a.x - center.x, dy = a.y - center.y;
+      let dl = Math.hypot(dx, dy);
+      if (dl < 4) { dx = spec.fallback[0]; dy = spec.fallback[1]; dl = Math.hypot(dx, dy) || 1; }
+      dx /= dl; dy /= dl;
+
+      const firing = phase === 'fight' && (
+        (spec.key === 'port' && (keys.q || (inferno && keys.e))) ||
+        (spec.key === 'star' && (keys.e || (inferno && keys.q))) ||
+        (spec.key === 'bow' && keys.space)
+      );
+      const cls = 'ship-hint ship-hint--' + spec.key + (firing ? ' is-fire' : '');
+      if (cls !== ui.lastCls) { ui.lastCls = cls; ui.root.className = cls; }
+
+      const cw = ui.cw, ch = ui.ch;
+      const off = clamp(W * 0.022, 15, 30);
+      const ext = Math.abs(dx) * cw * 0.5 + Math.abs(dy) * ch * 0.5;
+      let cx = a.x + dx * (off + ext), cy = a.y + dy * (off + ext);
+      cx = clamp(cx, hintSafe.left + cw / 2, Math.max(hintSafe.left + cw / 2, hintSafe.right - cw / 2));
+      cy = clamp(cy, hintSafe.top + ch / 2, Math.max(hintSafe.top + ch / 2, hintSafe.bottom - ch / 2));
+      pending.push({ ui, a, cw, ch, cx, cy });
+    }
+
+    // กันไอคอนซ้อนกัน (ตอนเรือชิดขอบจอ): ขยับแนวตั้งหาช่องว่าง
+    const placed = [];
+    for (let k = 0; k < pending.length; k++) {
+      const it = pending[k];
+      const gap = 4;
+      const minY = hintSafe.top + it.ch / 2, maxY = Math.max(minY, hintSafe.bottom - it.ch / 2);
+      const hits = (x, y) => placed.some((o) => Math.abs(x - o.x) < (it.cw + o.w) / 2 + gap && Math.abs(y - o.y) < (it.ch + o.h) / 2 + gap);
+      let cx = it.cx, cy = it.cy;
+      if (hits(cx, cy)) {
+        const step = it.ch + gap + 2;
+        const cands = [step, -step, step * 2, -step * 2, step * 3, -step * 3];
+        for (let ci = 0; ci < cands.length; ci++) {
+          const ny = clamp(it.cy + cands[ci], minY, maxY);
+          if (!hits(cx, ny)) { cy = ny; break; }
+        }
+      }
+      placed.push({ x: cx, y: cy, w: it.cw, h: it.ch });
+
+      const ui = it.ui, a = it.a, cw = it.cw, ch = it.ch;
+      const vx = cx - a.x, vy = cy - a.y;
+      const dist = Math.hypot(vx, vy) || 1;
+      const ang = Math.atan2(vy, vx);
+      const stemLen = Math.max(0, dist - Math.min(cw, ch) * 0.42);
+      ui.pin.style.transform = 'translate3d(' + a.x.toFixed(1) + 'px,' + a.y.toFixed(1) + 'px,0)';
+      ui.stem.style.width = stemLen.toFixed(1) + 'px';
+      ui.stem.style.transform = 'translate3d(' + a.x.toFixed(1) + 'px,' + a.y.toFixed(1) + 'px,0) rotate(' + ang.toFixed(3) + 'rad)';
+      ui.key.style.transform = 'translate3d(' + (cx - cw / 2).toFixed(1) + 'px,' + (cy - ch / 2).toFixed(1) + 'px,0)';
+    }
+    dom.shipHints.classList.add('is-visible');
+  }
+
+  /* ── GL render helpers ──────────────────────────────────── */
+
+  function setU1(prog, name, v) { gl.uniform1f(prog.locU(name), v); }
+  function setU2(prog, name, a, b) { gl.uniform2f(prog.locU(name), a, b); }
+  function setU3(prog, name, v) { gl.uniform3f(prog.locU(name), v[0], v[1], v[2]); }
+  function setUMat(prog, name, m) { gl.uniformMatrix4fv(prog.locU(name), false, m); }
+  function attrib(loc, size, stride, offset) {
+    if (loc < 0) return;
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, offset);
+  }
+
+  function lightingState() {
+    const eyeDir = V.norm(V.sub(state.eye, [cam.tx, cam.ty, cam.tz]));
+    const fillDir = V.norm(V.add(V.add(V.scale(eyeDir, 1.0), [0, 0.55, 0]), V.scale(state.right, -0.24)));
+    return { camPos: state.eye, fogStart: state.camDist + 8.0, fogDensity: FOG_DENSITY, fillDir };
+  }
+
+  function setLitUniforms(prog, S, withEmissive) {
+    setUMat(prog, 'uViewProj', state.viewProj);
+    setU3(prog, 'uCamPos', S.camPos);
+    setU3(prog, 'uSunDir', SUN_DIR);
+    setU3(prog, 'uKeyDir', KEY_DIR);
+    setU3(prog, 'uKeyColor', KEY_COLOR);
+    setU3(prog, 'uSunColor', SUN_COLOR);
+    setU3(prog, 'uFillDir', S.fillDir);
+    setU3(prog, 'uFillColor', FILL_COLOR);
+    setU3(prog, 'uAmbSky', AMB_SKY);
+    setU3(prog, 'uAmbGround', AMB_GROUND);
+    setU3(prog, 'uFogWarm', FOG_WARM);
+    setU3(prog, 'uFogCool', FOG_COOL);
+    setU3(prog, 'uTint', [1, 1, 1]);
+    setU1(prog, 'uFogStart', S.fogStart);
+    setU1(prog, 'uFogDensity', S.fogDensity);
+    setU1(prog, 'uExposure', EXPOSURE);
+    if (withEmissive) setU1(prog, 'uEmissive', 2.15);
+  }
+
+  function drawMesh(mesh, model) {
+    setUMat(P.mesh, 'uModel', model);
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
+    const a = P.mesh.meshAttribs;
+    attrib(a.aPos, 3, 40, 0);
+    attrib(a.aNormal, 3, 40, 12);
+    attrib(a.aColor, 3, 40, 24);
+    attrib(a.aGlow, 1, 40, 36);
+    gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+  }
+
+  function drawSail(s, model) {
+    setUMat(P.sail, 'uModel', model);
+    setU1(P.sail, 'uFurl', s.furl);
+    setU1(P.sail, 'uPhase', s.phase);
+    setU1(P.sail, 'uBulge', s.bulge);
+    gl.bindBuffer(gl.ARRAY_BUFFER, s.mesh.buffer);
+    const a = P.sail.attribs;
+    attrib(a.aOpen, 3, 64, 0);
+    attrib(a.aFurl, 3, 64, 12);
+    attrib(a.aNormal, 3, 64, 24);
+    attrib(a.aColor, 3, 64, 36);
+    attrib(a.aSail, 4, 64, 48);
+    gl.drawArrays(gl.TRIANGLES, 0, s.mesh.count);
+  }
+
+  function renderSky(t) {
+    const prog = P.sky;
+    gl.useProgram(prog.program);
+    setU3(prog, 'uFwd', state.fwd); setU3(prog, 'uRight', state.right); setU3(prog, 'uUp', state.up);
+    setU3(prog, 'uSunDir', SUN_DIR); setU3(prog, 'uSunRight', SUN_RIGHT); setU3(prog, 'uSunUp', SUN_UP);
+    setU1(prog, 'uTanHalf', state.tanHalf); setU1(prog, 'uAspect', state.aspect);
+    setU1(prog, 'uTime', t); setU1(prog, 'uExposure', EXPOSURE); setU1(prog, 'uSunRadius', SUN_RADIUS);
+    setU3(prog, 'uZenith', SKY.zenith); setU3(prog, 'uUpper', SKY.upper); setU3(prog, 'uMid', SKY.mid);
+    setU3(prog, 'uHorCool', SKY.horCool); setU3(prog, 'uHorWarm', SKY.horWarm);
+    setU3(prog, 'uSeaCool', SKY.seaCool); setU3(prog, 'uSeaWarm', SKY.seaWarm);
+    setU3(prog, 'uSunCore', SKY.sunCore); setU3(prog, 'uSunMid', SKY.sunMid); setU3(prog, 'uSunEdge', SKY.sunEdge);
+    setU3(prog, 'uCloudLitWarm', SKY.cloudLitWarm); setU3(prog, 'uCloudLitCool', SKY.cloudLitCool); setU3(prog, 'uCloudShade', SKY.cloudShade);
+    gl.bindBuffer(gl.ARRAY_BUFFER, skyBuf);
+    attrib(prog.locA('aPos'), 2, 8, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  function renderEnvironment(t, S) {
+    // clouds
+    gl.useProgram(P.mesh.program);
+    setLitUniforms(P.mesh, S, true);
+    for (let i = 0; i < world.clouds.length; i++) {
+      const c = world.clouds[i];
+      let x, z, y;
+      if (c.orbit) {
+        const ang = c.orbit.a0 + t * c.orbit.speed * 1.25;
+        x = Math.sin(ang) * c.orbit.r; z = Math.cos(ang) * c.orbit.r;
+        y = c.base[1] + Math.sin(t * c.bobSpeed + c.bobPhase) * c.bobAmp;
+      } else {
+        x = c.base[0]; z = c.base[2];
+        y = c.base[1] + Math.sin(t * c.bobSpeed + c.bobPhase) * c.bobAmp;
+      }
+      drawMesh(c.mesh, M.mulAll(M.t(x, y, z), M.ry(c.rotY + t * c.spin), M.s(c.scale)));
+    }
+    // islands
+    for (let i = 0; i < islands.length; i++) drawMesh(islands[i].mesh, islands[i]._model);
+    // wrecks
+    for (let i = 0; i < world.wrecks.length; i++) {
+      const w = world.wrecks[i];
+      drawMesh(w.body, w.root);
+      for (let k = 0; k < w.moving.length; k++) {
+        const m = w.moving[k];
+        drawMesh(m.mesh, M.mulAll(w.root, M.t(m.center[0], m.center[1], m.center[2]), M.rz(m.angle0 + t * m.speed)));
+      }
+    }
+    // balloons
+    for (let i = 0; i < world.balloons.length; i++) {
+      const b = world.balloons[i];
+      const y = b.pos[1] + Math.sin(t * 0.27 + b.phase) * b.bob;
+      const x = b.pos[0] + Math.sin(t * 0.07 + b.phase) * 1.6;
+      drawMesh(b.mesh, M.mulAll(M.t(x, y, b.pos[2]), M.ry(b.rot + Math.sin(t * 0.11 + b.phase) * 0.08), M.s(b.scale)));
+    }
+    // birds
+    gl.bindBuffer(gl.ARRAY_BUFFER, world.birds.buffer);
+    const birdCount = world.birds.update(t);
+    if (birdCount > 0) {
+      const a = P.mesh.meshAttribs;
+      attrib(a.aPos, 3, 40, 0); attrib(a.aNormal, 3, 40, 12); attrib(a.aColor, 3, 40, 24); attrib(a.aGlow, 1, 40, 36);
+      setUMat(P.mesh, 'uModel', M.ident());
+      gl.drawArrays(gl.TRIANGLES, 0, birdCount);
+    }
+  }
+
+  function renderShips(t, S) {
+    gl.useProgram(P.mesh.program);
+    for (let i = 0; i < 2; i++) {
+      const s = sim.ships[i], vis = i === 0 ? playerVisual : enemyVisual, mat = shipMatrices[i];
+      const extras = i === 0 ? playerExtras : enemyExtras;
+      if (!vis || !mat) continue;
+      const look = shipLooks[i];
+      // จังหวะ PERFECT: ตัวเรือสว่างวาบกระพริบเป็นจังหวะ (uTint > 1)
+      const blink = i === 0 ? perfectWindowPulse(t) : 0;
+      const hullTint = blink > 0.01
+        ? [look.hullTint[0] + blink * 1.05, look.hullTint[1] + blink * 0.88, look.hullTint[2] + blink * 0.5]
+        : look.hullTint;
+      setLitUniforms(P.mesh, S, true);
+      setU3(P.mesh, 'uTint', hullTint);
+      drawMesh(vis.hull, mat);
+      setU3(P.mesh, 'uTint', [1, 1, 1]);
+      // flags (buffer updated in AM.updateShipAnim)
+      const flagCount = vis.flags._lastCount || 0;
+      if (flagCount > 0) drawMesh({ buffer: vis.flags.buffer, count: flagCount }, mat);
+      // propellers
+      for (let k = 0; k < vis.propellers.length; k++) {
+        const p = vis.propellers[k];
+        drawMesh(vis.propMesh, M.mulAll(mat, M.t(p.hub[0], p.hub[1], p.hub[2]), M.rx(p.angle)));
+      }
+      // class / corsair extras
+      if (extras) {
+        const exBase = (!mp.active && s.side === 'enemy') ? [0.95, 0.9, 0.95] : look.hullTint;
+        const exTint = blink > 0.01
+          ? [exBase[0] + blink * 1.0, exBase[1] + blink * 0.84, exBase[2] + blink * 0.48]
+          : exBase;
+        setU3(P.mesh, 'uTint', exTint);
+        drawMesh(extras, mat);
+        setU3(P.mesh, 'uTint', [1, 1, 1]);
+      }
+    }
+    // sails
+    gl.useProgram(P.sail.program);
+    setLitUniforms(P.sail, S, false);
+    setU1(P.sail, 'uTime', t);
+    for (let i = 0; i < 2; i++) {
+      const vis = i === 0 ? playerVisual : enemyVisual, mat = shipMatrices[i];
+      if (!vis || !mat) continue;
+      for (let k = 0; k < vis.sails.length; k++) drawSail(vis.sails[k], mat);
+    }
+  }
+
+  function renderFxMeshes() {
+    // projectiles + debris into a dynamic mesh (colored, some emissive)
+    const mb = new AM.MeshBuilder();
+    for (let i = 0; i < sim.projectiles.length; i++) {
+      const p = sim.projectiles[i];
+      const vis = AMMO_VIS[p.ammoIndex || 0];
+      const pch = p.charge || 0;
+      // กระสุนชาร์จใหญ่ขึ้น และกระสุน PERFECT ใหญ่ขึ้นชัดเจน
+      const r = (p.kind === 'bow' ? 0.2 : 0.27) * (1 + 0.08 * Math.sin(state.t * 30 + i)) * (1 + pch * 0.24 + (p.perfect ? 0.55 : 0));
+      AM.addBlob(mb, p.x, p.y + 0.32, p.z, r, r, r, 0, 3 + i, 0, () => (p.perfect ? mixC(vis.color, [1, 0.97, 0.9], 0.35) : vis.color), p.perfect ? vis.glow + 1.1 : vis.glow + pch * 0.35);
+    }
+    // ไฟประภาคารรอบขอบแผนที่
+    for (let i = 0; i < beaconRing.length; i++) {
+      const b = beaconRing[i];
+      const by = FLIGHT_Y - 2.15 + Math.sin(state.t * 1.15 + b.phase) * 0.2;
+      AM.addBox(mb, b.x, by, b.z, 0.32, 2.0, 0.32, BEACON_BODY, { ry: b.ry, colors: { top: BEACON_GLOW, bottom: C('#3a2530') }, glow: 0.06 });
+      AM.addBlob(mb, b.x, by + 1.3, b.z, 0.36, 0.42, 0.36, 0, 70 + i, 0.05, () => BEACON_GLOW, 1.25);
+    }
+    for (let i = 0; i < debris.length; i++) {
+      const d = debris[i];
+      const tt = d.age / d.life;
+      const s = 1 - smoothstep(0.82, 1, tt) * 0.75;
+      AM.addBox(mb, d.x, d.y, d.z, d.sx * s, d.sy * s, d.sz * s, d.color, { rx: d.rx, ry: d.ry, rz: d.rz, glow: d.glow });
+    }
+    if (mb.count === 0) return;
+    gl.useProgram(P.mesh.program);
+    const S = lightingState();
+    setLitUniforms(P.mesh, S, true);
+    setUMat(P.mesh, 'uModel', M.ident());
+    gl.bindBuffer(gl.ARRAY_BUFFER, fxBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mb.data), gl.DYNAMIC_DRAW);
+    const a = P.mesh.meshAttribs;
+    attrib(a.aPos, 3, 40, 0); attrib(a.aNormal, 3, 40, 12); attrib(a.aColor, 3, 40, 24); attrib(a.aGlow, 1, 40, 36);
+    gl.drawArrays(gl.TRIANGLES, 0, mb.count);
+  }
+
+  function drawCloudLayer(t, model, opacity, layer, tintWarm, tintCool) {
+    const prog = P.cloud;
+    setUMat(prog, 'uModel', model);
+    setU1(prog, 'uTime', t); setU1(prog, 'uExposure', EXPOSURE); setU1(prog, 'uOpacity', opacity);
+    setU1(prog, 'uLayer', layer); setU1(prog, 'uFogDensity', FOG_DENSITY);
+    setU3(prog, 'uCamPos', state.eye); setU3(prog, 'uSunDir', SUN_DIR);
+    setU3(prog, 'uFogWarm', FOG_WARM); setU3(prog, 'uFogCool', FOG_COOL);
+    setU3(prog, 'uTintWarm', tintWarm); setU3(prog, 'uTintCool', tintCool);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, textures.cloud);
+    gl.uniform1i(prog.locU('uTex'), 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, planeBuf);
+    attrib(prog.locA('aPos'), 3, 12, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+  }
+
+  function renderCloudLayers(t) {
+    gl.useProgram(P.cloud.program);
+    setUMat(P.cloud, 'uViewProj', state.viewProj);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false); gl.disable(gl.CULL_FACE);
+    drawCloudLayer(t, M.mulAll(M.t(0, -8.05, 0), M.s(440, 1, 440)), 0.94, 1.0, C('#f1ad7c'), C('#9072bf'));
+    drawCloudLayer(t, M.mulAll(M.t(0, -6.5, 0), M.s(350, 1, 350)), 0.5, 1.9, C('#f9bd90'), C('#a688d2'));
+    gl.depthMask(true); gl.disable(gl.BLEND);
+  }
+
+  function renderWaterfalls(t, S) {
+    const prog = P.ribbon;
+    gl.useProgram(prog.program);
+    setUMat(prog, 'uViewProj', state.viewProj);
+    setU3(prog, 'uCamPos', state.eye); setU3(prog, 'uSunDir', SUN_DIR);
+    setU3(prog, 'uFogWarm', FOG_WARM); setU3(prog, 'uFogCool', FOG_COOL);
+    setU3(prog, 'uColA', C('#82bce0')); setU3(prog, 'uColB', C('#f8f6ff'));
+    setU1(prog, 'uTime', t); setU1(prog, 'uExposure', EXPOSURE);
+    setU1(prog, 'uFogDensity', FOG_DENSITY); setU1(prog, 'uFogStart', S.fogStart);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false); gl.disable(gl.CULL_FACE);
+    const la = prog.locA('aPos'), lu = prog.locA('aUv');
+    for (let i = 0; i < islands.length; i++) {
+      const isl = islands[i];
+      if (!isl.waterfall) continue;
+      setUMat(prog, 'uModel', isl._model);
+      gl.bindBuffer(gl.ARRAY_BUFFER, isl.waterfall);
+      attrib(la, 3, 20, 0); attrib(lu, 2, 20, 12);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, isl.waterfallCount);
+    }
+    gl.depthMask(true); gl.disable(gl.BLEND);
+  }
+
+  function pushSpriteQuad(arr, slot, x, y, z, size, rot, col, alpha, cell) {
+    const o = slot * 72;
+    const cr = Math.cos(rot), sr = Math.sin(rot);
+    const cx = [-0.5, 0.5, 0.5, -0.5, 0.5, -0.5];
+    const cy = [-0.5, -0.5, 0.5, -0.5, 0.5, 0.5];
+    for (let k = 0; k < 6; k++) {
+      const i = o + k * 12;
+      const rx = cx[k] * cr - cy[k] * sr;
+      const ry = cx[k] * sr + cy[k] * cr;
+      arr[i] = x; arr[i + 1] = y; arr[i + 2] = z;
+      arr[i + 3] = rx; arr[i + 4] = ry;
+      arr[i + 5] = size; arr[i + 6] = 0;
+      arr[i + 7] = col[0]; arr[i + 8] = col[1]; arr[i + 9] = col[2];
+      arr[i + 10] = alpha; arr[i + 11] = cell;
+    }
+  }
+
+  function renderSprites(t, S) {
+    const eye = state.eye;
+    spriteItems.length = 0;
+    // soft wisps
+    for (let i = 0; i < world.wisps.length; i++) {
+      const w = world.wisps[i], ph = w.phase;
+      const pulse = 1 + w.pulse * Math.sin(t * w.speed * 1.4 + ph * 2.0);
+      const x = w.pos[0] + Math.sin(t * w.speed * 0.32 + ph) * 2.2;
+      const y = w.pos[1] + Math.sin(t * w.speed + ph) * 0.35;
+      const z = w.pos[2] + Math.cos(t * w.speed * 0.27 + ph) * 1.4;
+      const dx = x - eye[0], dy = y - eye[1], dz = z - eye[2];
+      spriteItems.push({ d2: dx * dx + dy * dy + dz * dz, x, y, z, size: w.size * pulse, rot: w.rot + t * w.spin, color: w.color, alpha: w.alpha * (0.9 + 0.1 * Math.sin(t * 0.23 + ph)), cell: w.cell });
+    }
+    // waterfall mist
+    for (let i = 0; i < islands.length; i++) {
+      const isl = islands[i];
+      if (!isl.wfMist || !isl.wfMist.length) continue;
+      for (let k = 0; k < isl.wfMist.length; k++) {
+        const m = isl.wfMist[k];
+        const p = M.point(isl._model, m.local);
+        const dx = p[0] - eye[0], dy = p[1] - eye[1], dz = p[2] - eye[2];
+        spriteItems.push({ d2: dx * dx + dy * dy + dz * dz, x: p[0], y: p[1], z: p[2], size: m.size * (1 + 0.15 * Math.sin(t * 0.9 + m.phase)), rot: 0.2 + Math.sin(t * 0.2 + m.phase) * 0.25, color: C('#e9e2f6'), alpha: m.alpha * (0.85 + 0.15 * Math.sin(t * 0.8 + m.phase)), cell: k % 2 ? 2 : 3 });
+      }
+    }
+    // smoke & fire puffs
+    for (let i = 0; i < smoke.length; i++) {
+      const p = smoke[i];
+      const tt = p.age / p.life;
+      const size = p.s0 + (p.s1 - p.s0) * Math.pow(tt, 0.62);
+      const fadeIn = Math.min(1, tt / Math.max(p.fadeIn, 0.001));
+      const alpha = p.alpha * fadeIn * Math.pow(Math.max(0, 1 - tt), p.fadePow);
+      if (alpha < 0.006) continue;
+      const col = mixC(p.color0, p.color1, smoothstep(0.08, 1.0, tt));
+      const dx = p.x - eye[0], dy = p.y - eye[1], dz = p.z - eye[2];
+      spriteItems.push({ d2: dx * dx + dy * dy + dz * dz, x: p.x, y: p.y, z: p.z, size, rot: p.rot, color: col, alpha, cell: p.cell });
+    }
+    spriteItems.sort((a, b) => b.d2 - a.d2);
+    const count = Math.min(spriteItems.length, spriteCap);
+    for (let i = 0; i < count; i++) {
+      const s = spriteItems[i];
+      pushSpriteQuad(spriteBufData, i, s.x, s.y, s.z, s.size, s.rot, s.color, s.alpha, s.cell);
+    }
+    gl.useProgram(P.sprite.program);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false); gl.disable(gl.CULL_FACE);
+    setUMat(P.sprite, 'uViewProj', state.viewProj);
+    setU3(P.sprite, 'uCamRight', state.right); setU3(P.sprite, 'uCamUp', state.up);
+    setU2(P.sprite, 'uGrid', 2, 2); setU1(P.sprite, 'uPad', 0.035);
+    setU3(P.sprite, 'uCamPos', eye); setU3(P.sprite, 'uSunDir', SUN_DIR);
+    setU3(P.sprite, 'uFogWarm', FOG_WARM); setU3(P.sprite, 'uFogCool', FOG_COOL);
+    setU1(P.sprite, 'uFogDensity', FOG_DENSITY); setU1(P.sprite, 'uExposure', EXPOSURE); setU1(P.sprite, 'uFogStart', S.fogStart);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, textures.puff);
+    gl.uniform1i(P.sprite.locU('uTex'), 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, spriteBuf);
+    if (count > 0) gl.bufferSubData(gl.ARRAY_BUFFER, 0, spriteBufData.subarray(0, count * 72));
+    const sa = P.sprite.attribs;
+    attrib(sa.aCenter, 3, 48, 0); attrib(sa.aCorner, 2, 48, 12); attrib(sa.aSize, 1, 48, 20);
+    attrib(sa.aRot, 1, 48, 24); attrib(sa.aColor, 3, 48, 28); attrib(sa.aAlpha, 1, 48, 40); attrib(sa.aCell, 1, 48, 44);
+    if (count > 0) gl.drawArrays(gl.TRIANGLES, 0, count * 6);
+    gl.depthMask(true); gl.disable(gl.BLEND);
+  }
+
+  function renderGlows(t) {
+    const eye = state.eye;
+    glowItems.length = 0;
+    const add = (x, y, z, size, color, alpha) => {
+      const dx = x - eye[0], dy = y - eye[1], dz = z - eye[2];
+      glowItems.push({ x, y, z, size, color, alpha, d2: dx * dx + dy * dy + dz * dz });
+    };
+    const flick = (phase) => 1 + 0.1 * (Math.sin(t * 7.1 + phase) * 0.7 + Math.sin(t * 13.3 + phase * 2.1) * 0.3);
+    // ship lights
+    for (let i = 0; i < 2; i++) {
+      const vis = i === 0 ? playerVisual : enemyVisual, mat = shipMatrices[i];
+      const s = sim.ships[i];
+      if (!vis || !mat || !s.alive) continue;
+      const glowCol = C(shipLooks[i].glow || '#ffb162');
+      for (let k = 0; k < vis.glows.length; k++) {
+        const g = vis.glows[k];
+        const p = M.point(mat, g.local);
+        add(p[0], p[1], p[2], g.size * 0.82, mixC(g.color, glowCol, 0.5), g.alpha * 0.85 * flick(k + i * 3));
+      }
+    }
+    // islands
+    for (let i = 0; i < islands.length; i++) {
+      const isl = islands[i];
+      if (!isl.glows || !isl.glows.length) continue;
+      for (let k = 0; k < isl.glows.length; k++) {
+        const g = isl.glows[k];
+        const p = M.point(isl._model, g.local);
+        add(p[0], p[1], p[2], g.size, g.color, g.alpha * flick(k + i * 2));
+      }
+    }
+    // wrecks
+    for (let i = 0; i < world.wrecks.length; i++) {
+      const w = world.wrecks[i];
+      if (!w.glows || !w.glows.length) continue;
+      const sc = Math.hypot(w.root[0], w.root[1], w.root[2]) || 1;
+      for (let k = 0; k < w.glows.length; k++) {
+        const g = w.glows[k];
+        const p = M.point(w.root, g.local);
+        add(p[0], p[1], p[2], g.size * sc, g.color, g.alpha * flick(k + i));
+      }
+    }
+    // motes
+    for (let i = 0; i < motes.length; i++) {
+      const m = motes[i];
+      const ang = m.ang + t * m.speed;
+      const x = Math.sin(ang) * m.rad + Math.sin(t * 0.21 + m.phase) * 0.9;
+      const z = Math.cos(ang) * m.rad * 0.92 + Math.cos(t * 0.17 + m.phase) * 0.8;
+      const y = m.y + Math.sin(t * m.bobSpeed + m.bobPhase) * m.bob;
+      const tw = 0.55 + 0.45 * Math.sin(t * m.twinkle + m.phase);
+      add(x, y, z, m.size, m.color, m.alpha * (0.3 + 0.7 * Math.max(0, tw)));
+    }
+    // sparks & flashes
+    for (let i = 0; i < sparks.length; i++) {
+      const p = sparks[i];
+      const tt = p.age / p.life;
+      const alpha = Math.pow(Math.max(0, 1 - tt), 1.15);
+      if (p.flash) add(p.x, p.y, p.z, p.size * (0.7 + tt * 1.6), p.color, alpha);
+      else add(p.x, p.y, p.z, p.size * (1 - 0.45 * tt), p.color, alpha * 0.95);
+    }
+    // projectile glows + comet tail (หางแสงต่อเนื่องตามความเร็วกระสุน)
+    for (let i = 0; i < sim.projectiles.length; i++) {
+      const p = sim.projectiles[i], vis = AMMO_VIS[p.ammoIndex || 0];
+      const hy0 = p.y + 0.32;
+      const pch = p.charge || 0, pf = !!p.perfect;
+      const hs = 1 + pch * 0.22 + (pf ? 0.44 : 0);
+      add(p.x, hy0, p.z, (vis.size + 0.18) * hs, vis.glowCol, 0.88);
+      add(p.x, hy0, p.z, vis.size * 0.85 * hs, scaleC(C('#fff8ec'), 1.2), 0.64);
+      if (pf) {
+        add(p.x, hy0, p.z, vis.size * 3.1, scaleC(C('#fff0c0'), 1.35), 0.4);
+        add(p.x, hy0, p.z, vis.size * 1.55, scaleC(C('#fffbe8'), 1.5), 0.5);
+      }
+      // กระสุน PERFECT: หางยาวขึ้นชัดเจน + หนายาวกว่าเดิม
+      const tailN = pf ? 16 : 9 + Math.round(pch * 3);
+      const tailStep = pf ? 0.0105 : 0.008 + pch * 0.0015;
+      const tailSize = 1 + pch * 0.16 + (pf ? 0.3 : 0);
+      for (let k = 1; k <= tailN; k++) {
+        const a = k / (tailN + 0.4);
+        const dtB = k * tailStep;
+        const tx = p.x - p.vx * dtB;
+        const ty = hy0 - p.vy * dtB + 0.5 * p.g * dtB * dtB;
+        const tz = p.z - p.vz * dtB;
+        add(tx, ty, tz, (vis.size + 0.14) * (1.35 - a * 1.18) * hs * tailSize, pf && a < 0.35 ? scaleC(C('#fff3cf'), 1.35) : vis.glowCol, (pf ? 0.76 : 0.66) * Math.pow(1 - a, 1.3) + 0.03);
+      }
+    }
+    // charge aim preview: dotted arc + impact glint (ลูกศรจะเปลี่ยนเป็นสีทองช่วง PERFECT)
+    const aimKeys = ['port', 'star', 'bow'];
+    for (let k = 0; k < aimKeys.length; k++) {
+      const pv = aimPreviews[aimKeys[k]];
+      if (!pv) continue;
+      const inW = pv.inWindow;
+      const dotCol = inW ? scaleC(C('#fff3c2'), 1.4) : scaleC(C('#ffd88a'), 1.12);
+      const pts = pv.pts, pn = pts.length / 3;
+      const baseA = inW ? 0.86 : 0.58;
+      for (let i = 0; i < pn - 1; i++) {
+        const f = i / Math.max(1, pn - 1);
+        const sz = (inW ? 0.52 : 0.44) * (0.72 + pv.c * 0.42) * (1 - f * 0.38);
+        add(pts[i * 3], pts[i * 3 + 1] + 0.08, pts[i * 3 + 2], sz, dotCol, baseA * (1 - f * 0.55));
+      }
+      add(pv.x, pv.y + 0.12, pv.z, inW ? 2.3 : 1.35, inW ? scaleC(C('#fff2c0'), 1.4) : scaleC(C('#ffd88a'), 1.15), inW ? 0.9 : 0.55);
+    }
+    // charge glint on the player's ship during the PERFECT window (แสงปิ๊งที่เรือ)
+    {
+      const p0 = sim.ships[0], m0 = shipMatrices[0];
+      if (p0 && m0 && p0.charge) {
+        for (let k = 0; k < aimKeys.length; k++) {
+          const key = aimKeys[k], c = p0.charge[key];
+          if (!c.active) continue;
+          const params = G.CHARGE[key === 'bow' ? 'bow' : 'side'];
+          if (c.t >= params.perfectStart && c.t <= params.perfectEnd) {
+            const spec = key === 'bow' ? HINT_SPECS[2] : (key === 'port' ? HINT_SPECS[0] : HINT_SPECS[1]);
+            const wp = M.point(m0, spec.anchor);
+            const pulse = 0.62 + 0.38 * Math.sin(t * 78);
+            add(wp[0], wp[1] + 0.35, wp[2], 3.8 + pulse * 1.2, scaleC(C('#fff0b8'), 1.45), 0.85 * pulse);
+            add(wp[0], wp[1] + 0.35, wp[2], 6.2, scaleC(C('#ffb860'), 1.25), 0.26);
+          }
+        }
+        // ตัวเรือกระพริบแสงทั้งลำในช่วงจังหวะ PING!
+        const blink = perfectWindowPulse(t);
+        if (blink > 0.02) {
+          const c1 = M.point(m0, [0.3, 3.2, 0]);
+          add(c1[0], c1[1], c1[2], 8.2 + blink * 2.6, scaleC(C('#ffe0a0'), 1.35), 0.15 + blink * 0.24);
+          add(c1[0], c1[1] + 0.4, c1[2], 4.4 + blink * 1.4, scaleC(C('#fff6da'), 1.45), 0.11 + blink * 0.26);
+          const c2 = M.point(m0, [-3.4, 2.2, 0]);
+          add(c2[0], c2[1], c2[2], 4.6 + blink * 1.2, scaleC(C('#ffe8b4'), 1.3), 0.1 + blink * 0.2);
+          const c3 = M.point(m0, [4.2, 2.6, 0]);
+          add(c3[0], c3[1], c3[2], 4.2 + blink * 1.2, scaleC(C('#ffe8b4'), 1.3), 0.1 + blink * 0.2);
+        }
+      }
+    }
+    // ไฟประภาคารรอบขอบแผนที่
+    for (let i = 0; i < beaconRing.length; i++) {
+      const b = beaconRing[i];
+      const by = FLIGHT_Y - 2.15 + Math.sin(t * 1.15 + b.phase) * 0.2 + 1.3;
+      const tw = 0.72 + 0.28 * Math.sin(t * 2.2 + b.phase);
+      add(b.x, by, b.z, 2.5, scaleC(BEACON_GLOW, 1.2), 0.24 * tw + 0.08);
+    }
+    // burning-status glow & lowHP embers
+    for (let i = 0; i < 2; i++) {
+      const s = sim.ships[i], mat = shipMatrices[i];
+      if (!mat || !s.alive) continue;
+      if (s.status.burn > 0) {
+        const p = M.point(mat, [0.4, 3.4, 0]);
+        const f = 0.55 + 0.45 * Math.sin(t * 17 + i);
+        add(p[0] + Math.sin(t * 9 + i) * 1.2, p[1] + Math.cos(t * 7) * 0.8, p[2] + Math.cos(t * 8 + i) * 1.2, 5.0, scaleC(C('#ff822e'), 1.4), 0.42 + 0.18 * f);
+      }
+      if (s.status.mark > 0) {
+        const p = M.point(mat, [0.4, 3.2, 0]);
+        add(p[0], p[1] + Math.sin(t * 5 + i) * 0.3, p[2], 8.2 + Math.sin(t * 7 + i) * 1.1, scaleC(C('#6fe4ff'), 1.25), 0.28 + 0.1 * Math.sin(t * 6 + i));
+      }
+      if (s.status.slow > 0) {
+        const p = M.point(mat, [-2.0, 1.2, 0]);
+        add(p[0], p[1], p[2], 5.2 + Math.sin(t * 4 + i) * 0.5, scaleC(C('#9a6ce6'), 1.1), 0.24);
+      }
+      if (s.buff.id === 'ram' || s.buff.id === 'express' || s.buff.id === 'inferno') {
+        const p = M.point(mat, [0.4, 3.2, 0]);
+        const col = s.buff.id === 'express' ? C('#ffd67f') : s.buff.id === 'ram' ? C('#a9c7ff') : C('#ff8a4a');
+        add(p[0], p[1], p[2], 8.5 + Math.sin(t * 8 + i) * 1.0, scaleC(col, 1.3), 0.3);
+      }
+    }
+    glowItems.sort((a, b) => b.d2 - a.d2);
+    const gcount = Math.min(glowItems.length, glowCap);
+    for (let i = 0; i < gcount; i++) {
+      const g = glowItems[i];
+      pushSpriteQuad(glowBufData, i, g.x, g.y, g.z, g.size, 0, g.color, clamp(g.alpha, 0, 1), 0);
+    }
+    gl.useProgram(P.glow.program);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    gl.depthMask(false); gl.disable(gl.CULL_FACE);
+    setUMat(P.glow, 'uViewProj', state.viewProj);
+    setU3(P.glow, 'uCamRight', state.right); setU3(P.glow, 'uCamUp', state.up);
+    setU2(P.glow, 'uGrid', 1, 1); setU1(P.glow, 'uPad', 0);
+    setU1(P.glow, 'uExposure', EXPOSURE);
+    setU3(P.glow, 'uCamPos', eye);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, textures.glow);
+    gl.uniform1i(P.glow.locU('uTex'), 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, glowBuf);
+    if (gcount > 0) gl.bufferSubData(gl.ARRAY_BUFFER, 0, glowBufData.subarray(0, gcount * 72));
+    const ga = {
+      aCenter: P.glow.locA('aCenter'), aCorner: P.glow.locA('aCorner'), aSize: P.glow.locA('aSize'),
+      aRot: P.glow.locA('aRot'), aColor: P.glow.locA('aColor'), aAlpha: P.glow.locA('aAlpha'), aCell: P.glow.locA('aCell')
+    };
+    attrib(ga.aCenter, 3, 48, 0); attrib(ga.aCorner, 2, 48, 12); attrib(ga.aSize, 1, 48, 20);
+    attrib(ga.aRot, 1, 48, 24); attrib(ga.aColor, 3, 48, 28); attrib(ga.aAlpha, 1, 48, 40); attrib(ga.aCell, 1, 48, 44);
+    if (gcount > 0) gl.drawArrays(gl.TRIANGLES, 0, gcount * 6);
+    gl.depthMask(true); gl.disable(gl.BLEND);
+  }
+
+  function render() {
+    const t = state.t;
+    const S = lightingState();
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.disable(gl.CULL_FACE);
+
+    gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.BLEND);
+    gl.clearColor(SKY.zenith[0], SKY.zenith[1], SKY.zenith[2], 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    renderSky(t);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
+
+    renderEnvironment(t, S);
+    renderShips(t, S);
+    renderFxMeshes();
+
+    renderCloudLayers(t);
+    renderWaterfalls(t, S);
+    renderSprites(t, S);
+    renderGlows(t);
+  }
+
+  /* ── Main loop ──────────────────────────────────────────── */
+
+  let lastNow = 0;
+  let frameCount = 0;
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    if (!lastNow) lastNow = now;
+    let dt = (now - lastNow) / 1000;
+    lastNow = now;
+    if (dt > 0.05) dt = 0.05;
+    if (dt <= 0) dt = 1 / 60;
+    frameCount++;
+
+    if (phase !== 'paused') {
+      state.t += dt;
+      stepSimulation(dt);
+      computeShipMatrices();
+      handleEvents();
+      mpNetTick(dt);
+      if (phase === 'result') { /* keep sinking behind overlay */ }
+      updateVisuals(dt);
+      updatePhase(dt);
+      updateCamera(dt);
+      updateWorldUI(dt);
+      updateHUD(dt);
+      updateShipHints();
+    } else {
+      // paused: keep static frame, only refresh camera projection state
+      updateCamera(0.0001);
+    }
+    render();
+
+    if (frameCount === 2) app.classList.remove('is-loading');
+  }
+
+  /* ── Start ──────────────────────────────────────────────── */
+
+  function initGame() {
+    resize();
+    buildWorld();
+
+    sim = G.createSimulation();
+    chooseRival();
+    sim.reset(selectedClass, rivalClass);
+
+    bubbles[0] = makeBubbleEl(false);
+    bubbles[1] = makeBubbleEl(true);
+
+    attachShipVisuals();
+    renderMenuCards();
+    renderAmmoRow();
+    sim.attract(0.001);
+
+    // initial menu camera
+    cam.yaw = 0.52; cam.pitch = 0.24; cam.dist = 34.5; cam.tx = 0; cam.ty = 9.3; cam.tz = 0;
+
+    // face colours etc
+    dom.btnMute.classList.remove('is-muted');
+    setPhase('menu');
+    bindInput();
+    computeShipMatrices();
+    updateCamera(0.016);
+    updateVisuals(0.016);
+
+    requestAnimationFrame(frame);
+
+    // Debug / automated QA hooks (harmless for players)
+    window.__airmail = {
+      get phase() { return phase; },
+      get frame() { return frameCount; },
+      get sim() { return sim; },
+      get selectedClass() { return selectedClass; },
+      get rivalClass() { return rivalClass; },
+      get aimPreviews() { return aimPreviews; },
+      get aimUI() { return aimUI; },
+      get perfectPulse() { return perfectWindowPulse(state.t); },
+      cam, state, keys, pending, mp,
+      selectClass, startMatch, goToMenu, pauseGame, resumeGame,
+      openMpScreen, mpCreateRoom, mpJoinRoom, mpSetClass, mpToggleReady, mpResultRematch, mpReturnToLobby,
+      mpEnterLobby, mpHostBeginMatch, mpForfeitToLobby,
+      get mpView() { return mp.view; },
+      debugKill(idx) { mp.debugKillIdx = idx | 0; },
+      setAuto(v) { debugAuto = !!v; },
+      skipCountdown() { if (phase === 'countdown') countdownT = 0.66; },
+      finishRoundOver() { if (!resultShown && sim.over) { roundOverT = 3.2; updatePhase(0.016); } },
+      fastStep(sec) {
+        let left = sec, guard = 0;
+        while (left > 1e-5 && guard < 4000) {
+          const step = Math.min(1 / 40, left);
+          if (phase === 'fight' && !sim.over) {
+            if (debugAuto) sim.step(step, null, { autoPlayer: true });
+            else sim.step(step, buildPlayerInput(), {});
+          } else if (sim.over) {
+            sim.step(step, null, {});
+          }
+          computeShipMatrices();
+          handleEvents();
+          left -= step; guard++;
+        }
+        computeShipMatrices();
+        updateVisuals(0.016);
+        updateCamera(0.016);
+        updateWorldUI(0.016);
+        updateHUD(0.016);
+        updateShipHints();
+        render();
+      },
+      advanceGame(sec, opts) {
+        opts = opts || {};
+        let left = sec, guard = 0;
+        const dt = 1 / 60;
+        while (left > 1e-6 && guard < 24000 && phase !== 'paused') {
+          if (hitstop > 0) hitstop = Math.max(0, hitstop - dt);
+          if (slowmoT > 0) slowmoT = Math.max(0, slowmoT - dt);
+          if (mpIsLobbyLike()) {
+            sim.attract(dt);
+          } else if (phase === 'countdown') {
+            sim.step(dt, null, { frozen: true });
+          } else if (phase === 'fight' || phase === 'roundOver' || phase === 'result') {
+            if (!sim.over) {
+              if (phase === 'fight') {
+                if (mpHostStepping()) {
+                  const myInput = buildPlayerInput();
+                  if (state.t - mp.lastInputAt > 0.6) mpNeutralizeGuestInput();
+                  sim.step(dt, myInput, { p2: mp.guestInput });
+                  for (let qi = 0; qi < sim.events.length; qi++) mp.eventQueue.push(AM.Net.serializeEvent(sim.events[qi], sim));
+                } else if (opts.autoPlayer || debugAuto) sim.step(dt, null, { autoPlayer: true });
+                else sim.step(dt, buildPlayerInput(), {});
+              }
+            } else {
+              sim.step(dt, null, {});
+            }
+          }
+          state.t += dt;
+          computeShipMatrices();
+          handleEvents();
+          mpNetTick(dt);
+          updateVisuals(dt);
+          if (phase === 'roundOver' || phase === 'result') computeShipMatrices();
+          updatePhase(dt);
+          updateCamera(dt);
+          updateWorldUI(dt);
+          updateHUD(dt);
+          updateShipHints();
+          left -= dt; guard++;
+        }
+        render();
+      }
+    };
+  }
+
+  try {
+    initGame();
+  } catch (err) {
+    showFallback(err);
+  }
+})();
