@@ -2328,3 +2328,102 @@ kbd {
 @media (max-width: 900px) {
   #mpLobby { padding-bottom: 96px; }
 }
+
+/* ══════════════════════════════════════════════════════════
+   Free-for-all 3–5 players: rival panel, name tags, lobby roster
+   ══════════════════════════════════════════════════════════ */
+
+.app.is-ffa .duel-bar { grid-template-columns: minmax(0, 1fr) auto; width: min(540px, 48vw); }
+.app.is-ffa .duel-side--enemy { display: none; }
+
+.duel-rivals {
+  position: absolute;
+  top: calc(64px + var(--safe-t));
+  right: 16px;
+  width: min(286px, 27vw);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 9px 9px;
+  border-radius: 14px;
+  background: linear-gradient(160deg, rgba(44, 28, 78, 0.72), rgba(23, 14, 46, 0.66));
+  border: 1px solid var(--line);
+  box-shadow: 0 14px 30px rgba(8, 4, 22, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  -webkit-backdrop-filter: blur(12px) saturate(1.1);
+  backdrop-filter: blur(12px) saturate(1.1);
+}
+.duel-rivals[hidden] { display: none; }
+.rv-head { display: flex; align-items: baseline; justify-content: space-between; padding: 0 2px 2px; font-family: var(--mono); font-size: 8.5px; font-weight: 700; letter-spacing: 0.18em; color: var(--gold); }
+.rv-head em { font-style: normal; font-family: var(--sans); font-size: 9.5px; font-weight: 600; letter-spacing: 0.02em; color: var(--ink-faint); }
+.rv-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.rv-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent, #f49455); box-shadow: 0 0 8px var(--accent, #f49455); }
+.rv-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.rv-line { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+.rv-name { font-size: 11.5px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 96px; }
+.rv-cls { flex: none; font-family: var(--mono); font-size: 8px; letter-spacing: 0.04em; color: var(--ink-faint); white-space: nowrap; }
+.rv-status { display: inline-flex; gap: 3px; margin-left: auto; flex: none; }
+.rv-chip { font-family: var(--mono); font-style: normal; font-size: 7px; font-weight: 700; letter-spacing: 0.04em; padding: 1px 4px; border-radius: 4px; background: rgba(12, 7, 26, 0.5); border: 1px solid rgba(255, 236, 210, 0.16); color: var(--ink-soft); }
+.rv-chip--burn { color: #ffb07a; border-color: rgba(255, 122, 46, 0.5); }
+.rv-chip--slow { color: #c9a8ff; border-color: rgba(166, 120, 232, 0.5); }
+.rv-chip--mark { color: #9de9ff; border-color: rgba(88, 216, 255, 0.5); }
+.rv-chip--express, .rv-chip--ram, .rv-chip--inferno { color: #ffe2a6; border-color: rgba(255, 208, 130, 0.5); }
+.rv-bar { height: 6px; border-radius: 999px; background: rgba(12, 7, 26, 0.55); border: 1px solid rgba(255, 236, 210, 0.12); overflow: hidden; }
+.rv-bar i { display: block; height: 100%; width: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent, #f49455), #ffd9a0); transition: width 0.16s linear; }
+.rv-row.is-low .rv-bar i { background: linear-gradient(90deg, #ff5a4a, #ffb07a); }
+.rv-hp { flex: none; width: 30px; text-align: right; font-family: var(--serif); font-size: 13px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.rv-row.is-dead { opacity: 0.42; }
+.rv-row.is-dead .rv-name { text-decoration: line-through; }
+.rv-row.is-dead .rv-hp { font-family: var(--mono); font-size: 8px; letter-spacing: 0.08em; color: #ff9a8a; }
+
+.nametag-layer { z-index: 19; }
+.nametag {
+  position: absolute;
+  left: 0; top: 0;
+  padding: 2px 8px 3px;
+  border-radius: 999px;
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #fff6e6;
+  background: rgba(16, 10, 34, 0.74);
+  border: 1.5px solid var(--accent, #f49455);
+  box-shadow: 0 2px 8px rgba(8, 4, 22, 0.5);
+  white-space: nowrap;
+  will-change: transform, opacity;
+}
+.nametag.is-self { color: #ffe8b8; }
+.nametag.is-dead { text-decoration: line-through; }
+
+.result-card.is-draw .result-title { color: #e6dcff; }
+
+.mp-lobby-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px 8px; margin: 0 auto 10px; width: min(980px, 100%); font-size: 11.5px; color: var(--ink-soft); }
+.mp-lobby-meta .dot { color: var(--ink-faint); }
+.mp-roomcode-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 11px 4px; border-radius: 999px; background: rgba(12, 7, 26, 0.45); border: 1px solid rgba(255, 220, 160, 0.32); font-family: var(--mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.1em; color: var(--gold-soft); }
+.mp-roomcode-chip b { font-size: 14px; letter-spacing: 0.2em; color: #ffe2a6; text-shadow: 0 0 12px rgba(255, 170, 80, 0.45); }
+.mp-lobby-tip { color: var(--ink-faint); }
+
+.mp-players { display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: 9px; width: min(980px, 100%); margin: 0 auto 12px; align-items: stretch; }
+.mp-players .mp-player { border-left: 4px solid var(--accent, var(--orange)); text-align: left; }
+.mp-players .mp-player--rival .mp-player-top { flex-direction: row; }
+.mp-players .mp-player strong { font-size: 17px; }
+.mp-players .mp-player em { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mp-player--empty { border: 1.5px dashed rgba(255, 236, 210, 0.18) !important; background: rgba(12, 7, 26, 0.22) !important; box-shadow: none !important; opacity: 0.82; }
+.mp-player--empty strong { font-size: 15px !important; color: var(--ink-soft); }
+.mp-player--empty em { font-size: 10px; }
+.mp-ptag--host { background: linear-gradient(180deg, #ffe2a6, #e2a652); }
+.mp-ptag--empty { background: rgba(255, 236, 210, 0.16); color: var(--ink-soft); }
+
+@media (max-width: 1000px) {
+  .app.is-ffa .duel-bar { top: calc(64px + var(--safe-t)); width: calc(100vw - 20px); grid-template-columns: minmax(0, 1fr) auto; }
+  .duel-rivals { top: calc(134px + var(--safe-t)); right: 8px; width: min(232px, 60vw); padding: 6px 7px 7px; gap: 4px; }
+  .rv-name { max-width: 78px; }
+  .mp-players { grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); }
+  .mp-players .mp-player strong { font-size: 15px; }
+}
+@media (max-width: 640px) {
+  .mp-lobby-tip { display: none; }
+  .mp-players { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+  .rv-cls { display: none; }
+  .rv-name { max-width: 76px; }
+}

@@ -59,30 +59,39 @@
 
   const SHIP_REF_KEYS = { ship: 1, target: 1, attacker: 1, winner: 1, loser: 1, source: 1 };
 
-  // host: แปลง event จริง (มี object reference) → event แบบส่งผ่านเน็ต (index 0 = host, 1 = guest)
+  // host: แปลง event จริง (มี object reference) → event แบบส่งผ่านเน็ต (index = host index 0..N-1)
   function serializeEvent(ev, game) {
     const out = { ty: ev.type };
     for (const k in ev) {
       if (k === 'type') continue;
       const v = ev[k];
-      if (v === game.ships[0]) out[k] = 0;
-      else if (v === game.ships[1]) out[k] = 1;
-      else if (v === null || v === undefined) out[k] = v === undefined ? undefined : null;
-      else if (typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean') out[k] = v;
-      else if (Array.isArray(v)) out[k] = v.slice();
-      // ข้าม object อื่น ๆ (เช่น นิยามกระสุน)
+      if (v === null || v === undefined) {
+        if (v !== undefined) out[k] = null;
+      } else if (typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean') {
+        out[k] = v;
+      } else if (Array.isArray(v)) {
+        out[k] = v.slice();
+      } else if (typeof v === 'object') {
+        const si = game.ships.indexOf(v);
+        if (si >= 0) out[k] = si; // ship reference → host index
+        // ข้าม object อื่น ๆ (เช่น นิยามกระสุน)
+      }
     }
     return out;
   }
 
-  // guest: แปลง event แบบเน็ต → event ที่ handleEvents() เดิมของ main.js ใช้ได้ (swap index เป็นของ local)
-  function deserializeEvent(ne, game, swap) {
+  // guest: แปลง event แบบเน็ต → event ที่ handleEvents() เดิมของ main.js ใช้ได้
+  // toLocal: array แปลง host index → local index ของ sim ฝั่ง guest (เช่น toLocal[2] = 0 เมื่อผู้เล่นเราคือ host index 2)
+  function deserializeEvent(ne, game, toLocal) {
     const out = {};
+    const map = toLocal || null;
     for (const k in ne) {
       const v = ne[k];
       if (k === 'ty') { out.type = v; continue; }
-      if (SHIP_REF_KEYS[k] && (v === 0 || v === 1)) out[k] = game.ships[swap ? 1 - v : v];
-      else if (Array.isArray(v)) out[k] = v.slice();
+      if (SHIP_REF_KEYS[k] && typeof v === 'number' && v >= 0 && v < game.ships.length) {
+        const li = map ? map[v] : v;
+        out[k] = (li !== undefined && li >= 0 && li < game.ships.length) ? game.ships[li] : null;
+      } else if (Array.isArray(v)) out[k] = v.slice();
       else out[k] = v;
     }
     return out;
@@ -90,6 +99,7 @@
 
   /* ── snapshot ───────────────────────────────────────────── */
 
+  // snapshot ของ host — ทุกอย่างเรียงตาม host index (0 = host, 1.. = guests ตามลำดับในห้อง)
   function snapshot(game) {
     if (!game._netNid) game._netNid = 0;
     const pr = [];
@@ -98,46 +108,48 @@
       if (p._nid === undefined) p._nid = ++game._netNid;
       pr.push([p._nid, p.x, p.y, p.z, p.vx, p.vy, p.vz, p.g, p.ammoIndex, p.kind, p.age, p.life, p.charge || 0, p.perfect ? 1 : 0]);
     }
-    const wIdx = game.winner ? (game.winner === game.ships[0] ? 0 : 1) : -1;
+    const wIdx = game.winner ? game.ships.indexOf(game.winner) : -1;
     return {
       tm: game.time, rt: game.roundTime, ov: game.over ? 1 : 0, wn: wIdx, ot: game.overT,
-      sh: [shipToNet(game.ships[0]), shipToNet(game.ships[1])],
+      sh: game.ships.map(shipToNet),
       pr
     };
   }
 
   /*
-    applySnapshot(game, snap, opts)
-      opts.swap = true → guest ใช้ (snap index 0 = host = local ships[1], 1 = guest = local ships[0])
-      opts.localChargeFilter(key, netCharge) → true ถ้าจะให้ copy charge ของ local ship จาก snapshot
+    applySnapshot(game, snap, opts) — ใช้ฝั่ง guest (และเทสต์)
+      opts.toLocal: array [hostIdx] = localIdx ใน sim ของเรา (ค่าเริ่มต้น = identity)
+      opts.localIdx: local index ของเรือเราเอง (ค่าเริ่มต้น 0) — ใช้กับ localChargeFilter
+      opts.localChargeFilter(key, netCharge) → true ถ้าจะให้ copy charge ของเรือเราจาก snapshot
     คืนค่าเป็น array ของ event ที่ deserialize แล้ว (ให้ผู้เรียก push เข้า game.events เอง)
   */
   function applySnapshot(game, snap, opts) {
     opts = opts || {};
-    const swap = !!opts.swap;
-    const sh = snap.sh;
-    if (!swap) {
-      applyShipNet(game.ships[0], sh[0], null);
-      applyShipNet(game.ships[1], sh[1], null);
-    } else {
-      applyShipNet(game.ships[1], sh[0], null); // host ship (remote)
-      let keys = ['port', 'star', 'bow'];
-      if (typeof opts.localChargeFilter === 'function') {
-        const srcMap = { port: sh[1].cp, star: sh[1].cs, bow: sh[1].cb };
-        keys = keys.filter((k) => opts.localChargeFilter(k, srcMap[k]));
+    const toLocal = opts.toLocal || null;
+    const myLocal = opts.localIdx === undefined ? 0 : opts.localIdx;
+    const sh = snap.sh || [];
+    for (let h = 0; h < sh.length; h++) {
+      const li = toLocal ? toLocal[h] : h;
+      const s = game.ships[li];
+      if (!s) continue;
+      let keys = null;
+      if (li === myLocal && typeof opts.localChargeFilter === 'function') {
+        const srcMap = { port: sh[h].cp, star: sh[h].cs, bow: sh[h].cb };
+        keys = ['port', 'star', 'bow'].filter((k) => opts.localChargeFilter(k, srcMap[k]));
       }
-      applyShipNet(game.ships[0], sh[1], keys); // guest ship (local)
+      applyShipNet(s, sh[h], keys);
     }
     game.time = snap.tm;
     game.roundTime = snap.rt;
     game.over = !!snap.ov;
     game.overT = snap.ot;
-    if (snap.wn === 0 || snap.wn === 1) {
-      const wi = swap ? 1 - snap.wn : snap.wn;
-      game.winner = game.ships[wi];
-      game.loser = game.ships[1 - wi];
-    } else if (!snap.ov) {
-      game.winner = null; game.loser = null;
+    if (snap.wn >= 0 && snap.wn < sh.length) {
+      const wi = toLocal ? toLocal[snap.wn] : snap.wn;
+      game.winner = game.ships[wi] || null;
+      game.loser = null;
+    } else {
+      game.winner = null;
+      game.loser = null;
     }
 
     // projectiles: sync by network id, keep local objects (trailT) where possible
@@ -165,7 +177,7 @@
 
     const evs = [];
     if (snap.ev && snap.ev.length) {
-      for (let i = 0; i < snap.ev.length; i++) evs.push(deserializeEvent(snap.ev[i], game, swap));
+      for (let i = 0; i < snap.ev.length; i++) evs.push(deserializeEvent(snap.ev[i], game, toLocal));
     }
     return evs;
   }

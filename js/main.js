@@ -36,7 +36,7 @@
   const ARENA_R = G.ARENA_R;
 
   // ไฟประภาคารรอบขอบแผนที่ (บอกเขตสนามที่กว้างขึ้น ~1.5 เท่า)
-  const ARENA_BEACONS = 28;
+  const ARENA_BEACONS = 36;
   const BEACON_BODY = C('#7c4a3c');
   const BEACON_GLOW = C('#ffb45e');
   const beaconRing = [];
@@ -109,9 +109,9 @@
     mpNick: $('mpNick'), mpCodeInput: $('mpCodeInput'), mpMsg: $('mpMsg'),
     btnMpBack: $('btnMpBack'), btnMpCreate: $('btnMpCreate'), btnMpJoin: $('btnMpJoin'),
     mpCodeBig: $('mpCodeBig'), btnMpCopy: $('btnMpCopy'), mpWaitStatus: $('mpWaitStatus'), btnMpCancel: $('btnMpCancel'),
-    mpShipCards: $('mpShipCards'), mpYouNick: $('mpYouNick'), mpYouShip: $('mpYouShip'), mpYouReady: $('mpYouReady'),
-    mpOppNick: $('mpOppNick'), mpOppShip: $('mpOppShip'), mpOppReady: $('mpOppReady'),
-    mpLobbyHint: $('mpLobbyHint'), btnMpLeave: $('btnMpLeave'), btnMpReady: $('btnMpReady')
+    mpShipCards: $('mpShipCards'), mpPlayers: $('mpPlayers'), mpLobbyCode: $('mpLobbyCode'), mpLobbyCount: $('mpLobbyCount'),
+    mpLobbyHint: $('mpLobbyHint'), btnMpLeave: $('btnMpLeave'), btnMpReady: $('btnMpReady'),
+    duelRivals: $('duelRivals'), nameTagLayer: $('nameTagLayer')
   };
   const gunUI = {
     port: { box: dom.gunPort, fill: dom.gunPortFill, state: dom.gunPort.querySelector('.gun-head em') },
@@ -165,7 +165,7 @@
         continue;
       }
       const side = key === 'port' ? -1 : key === 'star' ? 1 : 0;
-      const pv = G.predictShot(p, key, side, c.t, sim.ships[1]);
+      const pv = G.predictShot(p, key, side, c.t, sim.ships.filter((s) => s !== p && s.alive));
       aimPreviews[key] = pv;
       const sp = projectWorld(pv.x, pv.y + 0.1, pv.z);
       const pts = pv.pts, pn = pts.length;
@@ -233,12 +233,26 @@
   let rivalClass = 'bulwark';
   let debugAuto = false;
 
+  const MAX_SHIPS = G.MAX_SHIPS; // สูงสุด 5 ลำ (free-for-all)
   const shipCache = {};      // per lookKey visuals
   const extrasCache = {};    // per extras kind mesh
-  let playerVisual = null, enemyVisual = null, playerExtras = null, enemyExtras = null;
+  const shipVisuals = new Array(MAX_SHIPS).fill(null);
+  const shipExtrasUI = new Array(MAX_SHIPS).fill(null);
   let extraKindFor = { mail: 'mail', bulwark: 'ram', tempest: 'guns' };
-  const shipMatrices = [M.ident(), M.ident()];
-  const shipLooks = [G.LOOKS.mail, G.LOOKS.corsair];
+  const shipMatrices = new Array(MAX_SHIPS).fill(null);
+  const shipLooks = new Array(MAX_SHIPS).fill(G.LOOKS.mail);
+  const CLASS_ACCENT = { mail: '#f49455', bulwark: '#8fa9d8', tempest: '#e25b45' };
+  function nships() { return sim ? sim.ships.length : 0; }
+  // ข้อมูลผู้เล่น (nick/class) ของเรือ local index นั้น ๆ — ใช้ใน HUD/nameplate (โหมดเพื่อน)
+  function localPlayerInfo(li) {
+    if (!mp.active) return null;
+    if (mp.inMatch) {
+      const h = mp.order[li];
+      return mp.matchPlayers[h] || null;
+    }
+    const h = mp.order[li];
+    return mp.players[h] || null;
+  }
 
   // timers
   let countdownT = 0, lastCountNum = -1, roundOverT = 0, resultShown = false;
@@ -251,8 +265,11 @@
   const keys = { left: false, right: false, up: false, down: false, q: false, e: false, space: false };
   const pending = { boost: false, skill: false, ammo: -1 };
 
-  // ── Multiplayer (PeerJS/WebRTC, host-authoritative) ──────
+  // ── Multiplayer (PeerJS/WebRTC, host-authoritative, 2–5 players) ──────
   const MP_SNAP_HZ = 30;
+  function mpMakeNetInput() {
+    return { steer: 0, throttle: 0, firePort: false, fireStar: false, fireBow: false, boost: false, skill: false, ammo: -1 };
+  }
   const mp = {
     room: null,
     active: false,       // อยู่ในห้อง (waiting / lobby / match)
@@ -260,15 +277,20 @@
     role: null,          // 'host' | 'guest'
     code: '',
     nick: '',
-    oppNick: '',
-    myClass: 'mail',
-    oppClass: 'bulwark',
-    myReady: false,
-    oppReady: false,
-    inMatch: false,
     view: 'home',        // home | wait | lobby (หน้าจอใน mpScreen)
-    guestInput: { steer: 0, throttle: 0, firePort: false, fireStar: false, fireBow: false, boost: false, skill: false, ammo: -1 },
-    lastInputAt: -99,
+    players: [],         // เรียงตาม host index: [{ nick, cls, ready }]
+    cids: [],            // host เท่านั้น: cids[i] = room conn id ของ players[i] (0 = host เอง)
+    myIdx: 0,            // host index ของเรา (host = 0; guest ได้จาก welcome/roster)
+    myClass: 'mail',
+    myReady: false,
+    inMatch: false,
+    matchPlayers: [],    // เรียงตาม host index: [{ nick, cls }] ของแมตช์ปัจจุบัน
+    order: [0],          // local index → host index
+    toLocal: [0],        // host index → local index
+    remoteInputs: [],    // host: [localIdx] → input ของ guest แต่ละคน (index 0 = ตัวเอง = null)
+    inputAt: [],         // host: [localIdx] → state.t ที่ได้อินพุตล่าสุด
+    cidMatch: {},        // host: cid → host ship index ของแมตช์ปัจจุบัน
+    heardAt: {},         // conn id → state.t ล่าสุดที่ได้ข้อความจาก conn นั้น
     snapAcc: 0,
     eventQueue: [],
     chargeHold: { port: false, star: false, bow: false },
@@ -280,16 +302,19 @@
     snapCount: 0,
     recvCount: 0,
     pingAcc: 0,
-    lastHeardAt: 0,
-    debugKillIdx: -1
+    killQueue: []
   };
   function mpIsLobbyLike() { return phase === 'menu' || phase === 'mp'; }
+  function mpPublicPlayers() {
+    return mp.players.map((p) => ({ nick: p.nick, cls: p.cls, ready: p.ready ? 1 : 0 }));
+  }
 
   // particles & VFX
   const smoke = [], sparks = [], debris = [], floaters = [];
-  const funnelAcc = [0, 0, 0, 0];
-  const wakeAcc = [0, 0, 0, 0];
-  const burnAcc = [0, 0], damageAcc = [0, 0], sinkAcc = [0, 0], slowAcc = [0, 0];
+  const funnelAcc = new Array(MAX_SHIPS * 2).fill(0);
+  const wakeAcc = new Array(MAX_SHIPS * 2).fill(0);
+  const burnAcc = new Array(MAX_SHIPS).fill(0), damageAcc = new Array(MAX_SHIPS).fill(0);
+  const sinkAcc = new Array(MAX_SHIPS).fill(0), slowAcc = new Array(MAX_SHIPS).fill(0);
   let ventTimer = 2.8, rndFx = rng(90210);
 
   /* ── Textures & buffers ─────────────────────────────────── */
@@ -430,20 +455,21 @@
     return getExtras(extraKindFor[ship.classId]);
   }
   function attachShipVisuals() {
-    const pKey = sim.ships[0].classId;
-    const eKey = mp.active ? sim.ships[1].classId : 'corsair';
-    playerVisual = getShipVisual(pKey);
-    enemyVisual = getShipVisual(eKey);
-    // เลือกเรือคลาสเดียวกันทั้งสองฝั่ง: ต้องแยกโมเดลไม่ให้แชร์สถานะความเสียหาย/ใบเรือ
-    if (enemyVisual === playerVisual) enemyVisual = AM.createShip(gl, { look: G.LOOKS[eKey] });
-    playerExtras = extrasFor(sim.ships[0]);
-    enemyExtras = extrasFor(sim.ships[1]);
-    sim.ships[0].visual = playerVisual;
-    sim.ships[1].visual = enemyVisual;
-    shipLooks[0] = G.LOOKS[sim.ships[0].classId];
-    shipLooks[1] = mp.active ? G.LOOKS[sim.ships[1].classId] : G.LOOKS.corsair;
-    AM.resetShip(playerVisual, gl);
-    AM.resetShip(enemyVisual, gl);
+    const n = sim.ships.length;
+    for (let i = 0; i < MAX_SHIPS; i++) {
+      if (i >= n) { shipVisuals[i] = null; shipExtrasUI[i] = null; shipMatrices[i] = null; continue; }
+      const s = sim.ships[i];
+      // SP: เรือลำที่ 2 เป็น Corsair ศัตรู / โหมดเพื่อน: ทุกลำใช้ลุคตามคลาสของตัวเอง
+      const key = (mp.active || i === 0) ? s.classId : 'corsair';
+      let vis = getShipVisual(key);
+      // คลาสเดียวกันหลายลำ: ต้องแยกโมเดลไม่ให้แชร์สถานะความเสียหาย/ใบเรือ
+      for (let j = 0; j < i; j++) if (shipVisuals[j] === vis) { vis = AM.createShip(gl, { look: G.LOOKS[key] }); break; }
+      shipVisuals[i] = vis;
+      shipExtrasUI[i] = (!mp.active && i > 0) ? getExtras('corsair') : getExtras(extraKindFor[s.classId]);
+      shipLooks[i] = G.LOOKS[key];
+      s.visual = vis;
+      AM.resetShip(vis, gl);
+    }
   }
 
   /* ── Menu ───────────────────────────────────────────────── */
@@ -536,27 +562,31 @@
     scheduled.length = 0;
     for (let i = 0; i < funnelAcc.length; i++) funnelAcc[i] = 0;
     for (let i = 0; i < wakeAcc.length; i++) wakeAcc[i] = 0;
-    for (let i = 0; i < 2; i++) { burnAcc[i] = 0; damageAcc[i] = 0; sinkAcc[i] = 0; slowAcc[i] = 0; }
+    for (let i = 0; i < MAX_SHIPS; i++) { burnAcc[i] = 0; damageAcc[i] = 0; sinkAcc[i] = 0; slowAcc[i] = 0; }
     playerHitFlash = 0; dom.fxHit.style.opacity = 0;
     announceUntil = 0; dom.announce.classList.remove('is-visible');
     cam.shake = 0; hitstop = 0; slowmoT = 0;
     dom.countdown.classList.remove('is-visible');
+    for (const nt of nameTags) { if (nt && nt.el) { nt.el.classList.remove('is-visible'); nt.lastText = ''; } }
   }
 
   function configureHudForMatch() {
-    const p = sim.ships[0], e = sim.ships[1];
+    const ships = sim.ships;
+    const p = ships[0], e = ships[1] || ships[0];
+    const opp = localPlayerInfo(1);
     dom.hudPName.textContent = p.def.name;
     dom.hudPSub.textContent = p.def.en;
     dom.hudEName.textContent = e.def.name;
-    dom.hudESub.textContent = mp.active ? ((mp.oppNick || 'RIVAL') + ' · ' + e.def.en) : ('CORSAIR · ' + e.def.en);
+    dom.hudESub.textContent = mp.active ? (((opp && opp.nick) || 'RIVAL') + ' · ' + e.def.en) : ('CORSAIR · ' + e.def.en);
     dom.skillName.textContent = p.def.skillName;
     dom.skillTh.textContent = p.def.skillTh;
     dom.passiveLine.textContent = p.def.passiveText;
     dom.hudTimer.textContent = '0:00';
     lastHudCache = {};
     prevGunReady = [true, true, true];
-    lastStatusHtml = ['', ''];
+    lastStatusHtml = new Array(MAX_SHIPS).fill('');
     prevAmmoActive = -1;
+    buildRivalsPanel();
   }
 
   function goToMenu() {
@@ -621,9 +651,9 @@
   function showMpLeaveConfirm() {
     mp.confirmOpen = true;
     dom.pauseKicker.textContent = 'ONLINE MATCH';
-    dom.pauseTitle.textContent = 'ออกจากห้อง?';
-    dom.pauseDesc.textContent = 'เกมยังเดินต่ออยู่ — ถ้าออกตอนนี้จะถือว่ายอมแพ้รอบนี้ แล้วกลับไปห้องรอพร้อมเพื่อน';
-    dom.btnQuitPauseLabel.textContent = 'ออกจากการต่อสู้';
+    dom.pauseTitle.textContent = 'ยอมแพ้รอบนี้?';
+    dom.pauseDesc.textContent = 'โหมดเพื่อนพักเกมไม่ได้ — ถ้ายืนยัน เรือของคุณจะจมทันที (รอบดวลยังเล่นต่อจนจบ) แล้วค่อยกลับห้องพร้อมเพื่อน';
+    dom.btnQuitPauseLabel.textContent = 'ยอมแพ้ / จมเรือ';
     dom.btnQuitPauseSmall.textContent = 'FORFEIT';
     dom.pauseScreen.hidden = false;
     AM.Audio.play.ui();
@@ -681,13 +711,15 @@
     }
   }
 
-  /* ── Multiplayer flow: ห้อง PeerJS, lobby, host/guest sync ── */
+  /* ── Multiplayer flow: ห้อง PeerJS (2–5 คน), lobby, host/guest sync ── */
 
   function mpErrText(type) {
     switch (type) {
       case 'no-lib': return 'โหลด PeerJS ไม่สำเร็จ — ตรวจว่ามีไฟล์ js/vendor/peerjs.min.js และเปิดเกมผ่านเว็บ/เซิร์ฟเวอร์';
       case 'bad-code': return 'รหัสห้องต้องมี 4 ตัวอักษร';
       case 'not-found': case 'peer-unavailable': return 'ไม่พบห้องนี้ — ตรวจรหัสอีกครั้ง และให้เจ้าของห้องเปิดหน้าห้องค้างไว้';
+      case 'full': return 'ห้องเต็มแล้ว! ห้องรับได้สูงสุด 5 คน (เจ้าของห้อง + เพื่อน 4 คน)';
+      case 'busy': return 'ห้องนี้กำลังดวลกันอยู่ — รอให้จบรอบก่อน แล้วค่อยเข้าร่วมใหม่';
       case 'unavailable-id': case 'unavailable': return 'สร้างห้องไม่สำเร็จ ลองใหม่อีกครั้ง';
       case 'network': case 'server-error': case 'socket-error': case 'socket-closed': case 'ssl-unavailable':
         return 'เชื่อมต่อเซิร์ฟเวอร์จับคู่ไม่ได้ — ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่';
@@ -713,6 +745,9 @@
     n = String(n == null ? '' : n).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 14);
     return n || mpRandomNick();
   }
+  function escapeHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
 
   function mpShowView(view) {
     mp.view = view;
@@ -724,27 +759,57 @@
     dom.mpMsg.textContent = text || '';
     dom.mpMsg.className = 'mp-msg' + (kind ? ' mp-msg--' + kind : '');
   }
-
-  function mpEnsureClasses() {
-    if (!G.CLASSES[mp.myClass]) mp.myClass = 'mail';
-    if (!G.CLASSES[mp.oppClass]) mp.oppClass = mp.myClass === 'bulwark' ? 'mail' : 'bulwark';
+  function mpSetHomeBusy(busy) {
+    mp.busy = busy;
+    dom.btnMpJoin.disabled = busy;
+    dom.btnMpCreate.disabled = busy;
   }
 
   function mpResetInputs() {
-    const gi = mp.guestInput;
-    gi.steer = 0; gi.throttle = 0;
-    gi.firePort = gi.fireStar = gi.fireBow = false;
-    gi.boost = false; gi.skill = false; gi.ammo = -1;
+    for (const inp of mp.remoteInputs) {
+      if (!inp) continue;
+      inp.steer = 0; inp.throttle = 0;
+      inp.firePort = inp.fireStar = inp.fireBow = false;
+      inp.boost = false; inp.skill = false; inp.ammo = -1;
+    }
     mp.chargeHold.port = mp.chargeHold.star = mp.chargeHold.bow = false;
     mp.chargeLock.port = mp.chargeLock.star = mp.chargeLock.bow = false;
-    mp.lastInputAt = -99;
   }
 
-  // ฉากฉายพื้นหลังในหน้า lobby (ทั้งสองเรือเป็นคลาสที่เลือกจริง ไม่ใช่ Corsair)
+  // ลำดับเรือฝั่ง local: local[0] = เราเสมอ, local[1..] = ผู้เล่นคนอื่นเรียงตาม host index
+  // เก็บ mp.order (local → host) และ mp.toLocal (host → local)
+  function mpComputeOrder(total, me) {
+    me = clamp(me | 0, 0, Math.max(0, total - 1));
+    const order = [me];
+    for (let h = 0; h < total; h++) if (h !== me) order.push(h);
+    const inv = new Array(total);
+    for (let li = 0; li < order.length; li++) inv[order[li]] = li;
+    mp.order = order;
+    mp.toLocal = inv;
+    return inv;
+  }
+
+  // คลาสเรือที่จะใช้โชว์ใน lobby (local order: เรา + คนอื่น)
+  function mpRosterClassesForAttract() {
+    const list = mp.players, me = mp.myIdx, n = list.length;
+    const myPl = list[me];
+    const myCls = (myPl && G.CLASSES[myPl.cls]) ? myPl.cls : (G.CLASSES[mp.myClass] ? mp.myClass : 'mail');
+    const out = [myCls];
+    for (let h = 0; h < n; h++) {
+      if (h === me) continue;
+      const pl = list[h];
+      out.push(pl && G.CLASSES[pl.cls] ? pl.cls : 'bulwark');
+    }
+    if (out.length < 2) out.push(myCls === 'bulwark' ? 'mail' : 'bulwark');
+    return out;
+  }
+
+  // ฉากฉายพื้นหลังในหน้า lobby (แสดงเรือของทุกคนในห้องตามคลาสที่เลือกจริง)
   function mpStartAttract() {
     if (mp.active) {
-      mpEnsureClasses();
-      sim.reset(mp.myClass, mp.oppClass);
+      const cls = mpRosterClassesForAttract();
+      mpComputeOrder(cls.length, mp.myIdx);
+      sim.resetRoster(cls);
     } else {
       sim.reset(selectedClass, rivalClass);
     }
@@ -764,14 +829,18 @@
     const room = mp.room;
     mp.room = null;
     if (room) {
-      try { if (notify !== false && room.isConnected()) room.send({ t: 'leave' }); } catch (e) { /* ignore */ }
+      try { if (notify !== false && mp.role === 'guest' && room.isConnected()) room.send({ t: 'leave' }); } catch (e) { /* ignore */ }
       room.close();
     }
     mp.active = false; mpSetHomeBusy(false); mp.role = null; mp.code = '';
-    mp.oppNick = ''; mp.oppClass = 'bulwark';
-    mp.myReady = false; mp.oppReady = false; mp.inMatch = false; mp.rematchPending = false;
-    mp.eventQueue.length = 0;
+    mp.players = []; mp.cids = []; mp.matchPlayers = []; mp.cidMatch = {};
+    mp.myIdx = 0; mp.myReady = false; mp.inMatch = false; mp.rematchPending = false;
+    mp.order = [0]; mp.toLocal = [0];
+    mp.remoteInputs = []; mp.inputAt = []; mp.heardAt = {};
+    mp.eventQueue.length = 0; mp.killQueue.length = 0;
     mpResetInputs();
+    app.classList.remove('is-ffa');
+    if (dom.duelRivals) { dom.duelRivals.hidden = true; dom.duelRivals.innerHTML = ''; }
   }
 
   function openMpScreen(msg, kind) {
@@ -803,10 +872,14 @@
 
   function mpLeaveLobbyToHome() {
     const wasActive = mp.active;
-    mpCloseRoom(true);
+    const wasHost = mp.role === 'host';
+    if (wasActive && mp.role === 'guest' && mp.room && mp.room.isConnected()) {
+      try { mp.room.send({ t: 'leave' }); } catch (e) { /* ignore */ }
+    }
+    mpCloseRoom(false);
     mpShowView('home');
     dom.mpNick.value = mp.nick || mpLoadNick();
-    mpSetMsg(wasActive ? 'ออกจากห้องแล้ว' : '', 'info');
+    mpSetMsg(wasActive ? (wasHost ? 'ปิดห้องแล้ว' : 'ออกจากห้องแล้ว') : '', 'info');
     mpStartAttract();
     setPhase('mp');
     AM.Audio.play.ui();
@@ -818,23 +891,16 @@
     mpLeaveLobbyToHome();
   }
 
-  // สร้าง Room ใหม่พร้อมผูก handler ( closure อ้าง room ตัวเอง — event จากห้องเก่าที่ถูกทิ้งจะถูกเมิน )
   function mpNewRoom() {
     const room = new AM.MP.Room({});
     room.h = {
       onWaiting: (code) => { if (mp.room !== room) return; mpOnWaiting(code); },
-      onOpen: () => { if (mp.room !== room) return; mpOnConnOpen(); },
-      onData: (msg) => { if (mp.room !== room) return; mpOnData(msg); },
-      onClose: () => { if (mp.room !== room) return; mpOnPeerGone(); },
+      onOpen: (cid) => { if (mp.room !== room) return; mpOnConnOpen(cid); },
+      onData: (cid, msg) => { if (mp.room !== room) return; mpOnData(cid, msg); },
+      onClose: (cid) => { if (mp.room !== room) return; mpOnConnClose(cid); },
       onError: (type) => { if (mp.room !== room) return; mpOnRoomError(type); }
     };
     return room;
-  }
-
-  function mpSetHomeBusy(busy) {
-    mp.busy = busy;
-    dom.btnMpJoin.disabled = busy;
-    dom.btnMpCreate.disabled = busy;
   }
 
   function mpCreateRoom() {
@@ -843,12 +909,16 @@
     mp.nick = mpSanitizeNick(dom.mpNick.value); mpSaveNick(mp.nick);
     dom.mpNick.value = mp.nick;
     mp.myClass = G.CLASSES[selectedClass] ? selectedClass : 'mail';
-    mp.oppClass = mp.myClass === 'bulwark' ? 'mail' : 'bulwark';
-    mp.myReady = false; mp.oppReady = false; mp.rematchPending = false;
+    mp.players = [{ nick: mp.nick, cls: mp.myClass, ready: false }];
+    mp.cids = [0];
+    mp.matchPlayers = []; mp.cidMatch = {}; mp.heardAt = {};
+    mp.myIdx = 0; mp.myReady = false; mp.rematchPending = false;
     mp.code = '';
+    mp.remoteInputs = []; mp.inputAt = [];
     mpResetInputs();
     mpSetMsg('');
     const room = mpNewRoom();
+    room.rejectReason = 'full';
     mp.room = room;
     mp.active = true; mpSetHomeBusy(true); mp.role = 'host';
     mpShowView('wait');
@@ -866,9 +936,10 @@
     mp.nick = mpSanitizeNick(dom.mpNick.value); mpSaveNick(mp.nick);
     dom.mpNick.value = mp.nick;
     mp.myClass = G.CLASSES[selectedClass] ? selectedClass : 'mail';
-    mp.oppClass = mp.myClass === 'bulwark' ? 'mail' : 'bulwark';
-    mp.myReady = false; mp.oppReady = false; mp.rematchPending = false;
+    mp.players = []; mp.cids = []; mp.matchPlayers = []; mp.cidMatch = {}; mp.heardAt = {};
+    mp.myIdx = 0; mp.myReady = false; mp.rematchPending = false;
     mp.code = code;
+    mp.remoteInputs = []; mp.inputAt = [];
     mpResetInputs();
     dom.mpCodeInput.value = code;
     const room = mpNewRoom();
@@ -886,14 +957,120 @@
     AM.Audio.play.ui();
   }
 
-  function mpOnConnOpen() {
-    mp.pingAcc = 0; mp.lastHeardAt = state.t;
+  function mpOnConnOpen(cid) {
+    mp.heardAt[cid] = state.t;
     if (mp.role === 'guest') {
       // guest ทักทายเจ้าของห้องก่อน
       mp.room.send({ t: 'hello', nick: mp.nick, cls: mp.myClass });
     } else if (mp.role === 'host') {
-      dom.mpWaitStatus.textContent = 'มีเพื่อนต่อเข้ามาแล้ว — กำลังเข้าห้องรอ…';
+      if (mp.view === 'wait') dom.mpWaitStatus.textContent = 'มีเพื่อนต่อเข้ามาแล้ว — กำลังเข้าห้องรอ…';
     }
+  }
+
+  function mpOnConnClose(cid) {
+    if (mp.role === 'host') { mpHostRemovePlayer(cid); return; }
+    // guest: เจ้าของห้อง/การเชื่อมต่อขาดหาย
+    mpOnPeerGone(mp.inMatch ? 'เจ้าของห้องหลุดการเชื่อมต่อ — การต่อสู้ถูกยกเลิก' : 'การเชื่อมต่อกับห้องขาดหาย');
+  }
+
+  // ── roster sync (host เป็นคนถือ roster จริง แล้วกระจายให้ทุก guest) ──
+  function mpHostBroadcastRoster() {
+    if (mp.role !== 'host' || !mp.room) return;
+    const players = mpPublicPlayers();
+    for (let i = 1; i < mp.players.length; i++) {
+      const cid = mp.cids[i];
+      if (cid) mp.room.sendTo(cid, { t: 'roster', you: i, players });
+    }
+  }
+  function mpHostSyncSelf() {
+    if (mp.role !== 'host' || !mp.players[0]) return;
+    mp.myClass = mp.players[0].cls;
+    mp.myReady = !!mp.players[0].ready;
+  }
+  // guest: รับ roster จาก host
+  function mpApplyRoster(players, you) {
+    if (!Array.isArray(players)) return;
+    mp.players = players.slice(0, MAX_SHIPS).map((p) => ({
+      nick: mpSanitizeNick(p.nick),
+      cls: G.CLASSES[p.cls] ? p.cls : 'mail',
+      ready: !!p.ready
+    }));
+    mp.myIdx = clamp(you | 0, 0, Math.max(0, mp.players.length - 1));
+    if (mp.players[mp.myIdx]) {
+      mp.myClass = mp.players[mp.myIdx].cls;
+      mp.myReady = !!mp.players[mp.myIdx].ready;
+    }
+  }
+
+  function mpHostOnHello(cid, msg) {
+    if (mp.role !== 'host' || !mp.room || !mp.room.isConnected()) return;
+    if (mp.cids.indexOf(cid) >= 0) return; // hello ซ้ำ
+    if (mp.inMatch || mp.players.length >= MAX_SHIPS) {
+      mp.room.sendTo(cid, { t: 'reject', reason: mp.inMatch ? 'busy' : 'full' });
+      mp.room.dropConn(cid, 320);
+      return;
+    }
+    const cls = G.CLASSES[msg.cls] ? msg.cls : 'mail';
+    mp.players.push({ nick: mpSanitizeNick(msg.nick), cls, ready: false });
+    mp.cids.push(cid);
+    // มีคนใหม่เข้า: รีเซ็ตความพร้อมของทุกคน กันเริ่มเกมก่อนคนใหม่เลือกเรือ
+    for (const p of mp.players) p.ready = false;
+    mpHostSyncSelf();
+    mp.room.sendTo(cid, { t: 'welcome', you: mp.players.length - 1, players: mpPublicPlayers() });
+    mpHostBroadcastRoster();
+    if (phase === 'mp') {
+      if (mp.view === 'wait') mpEnterLobby(null);
+      else if (mp.view === 'lobby') { mp.lobbyNotice = ''; mpStartAttract(); mpRenderLobby(); }
+    }
+    AM.Audio.play.ui();
+  }
+
+  function mpHostRemovePlayer(cid) {
+    if (mp.role !== 'host') return;
+    const i = mp.cids.indexOf(cid);
+    if (i <= 0) return;
+    const pl = mp.players[i];
+    mp.players.splice(i, 1);
+    mp.cids.splice(i, 1);
+    // ถ้าอยู่ระหว่างดวล: เรือของผู้เล่นที่หลุดจะจมทันที (ผ่าน killQueue ในสเต็ปถัดไป) — รอบดวลเล่นต่อจนจบ
+    if (mp.inMatch) {
+      const mi = mp.cidMatch[cid];
+      if (mi !== undefined && mi > 0) mp.killQueue.push(mi);
+      delete mp.cidMatch[cid];
+    }
+    if (!mp.inMatch && phase === 'mp' && mp.view === 'lobby') {
+      for (const p of mp.players) p.ready = false;
+      mpHostSyncSelf();
+      mpHostBroadcastRoster();
+      const who = pl ? (pl.nick + ' ออกจากห้องแล้ว') : 'มีผู้เล่นออกจากห้อง';
+      mp.lobbyNotice = mp.players.length < 2 ? (who + ' — แชร์รหัส ' + mp.code + ' ชวนเพื่อนใหม่เข้าได้เลย') : who;
+      mpStartAttract();
+      mpRenderLobby();
+      AM.Audio.play.ui();
+    } else {
+      // ระหว่างดวล: แค่กระจาย roster ใหม่ให้คนที่เหลือ (มีผลรอบถัดไป / ตอนกลับ lobby)
+      mpHostBroadcastRoster();
+    }
+  }
+
+  // host: กลับเข้าห้องรอ (แจ้งทุก guest) — ใช้ตอนจบรอบกด "กลับห้องเลือกเรือ", ผู้เล่นออกหมด, ขอ rematch ไม่ได้ ฯลฯ
+  function mpHostGoLobby(notice) {
+    if (mp.role !== 'host') return;
+    mp.inMatch = false; mp.rematchPending = false; mp.confirmOpen = false;
+    mp.killQueue.length = 0; mp.cidMatch = {};
+    for (const p of mp.players) p.ready = false;
+    mpHostSyncSelf();
+    const players = mpPublicPlayers();
+    const room = mp.room;
+    if (room && room.isConnected()) {
+      room.rejectReason = 'full';
+      for (let i = 1; i < mp.players.length; i++) {
+        const cid = mp.cids[i];
+        if (cid) room.sendTo(cid, { t: 'toLobby', you: i, players, msg: notice || '' });
+      }
+    }
+    const keepNotice = notice || null;
+    mpEnterLobby(keepNotice);
   }
 
   function mpEnterLobby(msg) {
@@ -901,8 +1078,16 @@
     if (!mp.room || !mp.room.isConnected()) return;
     blurFocus();
     mpSetHomeBusy(false);
+    if (mp.role === 'host' && mp.room) mp.room.rejectReason = 'full';
     mp.inMatch = false;
-    mp.myReady = false; mp.oppReady = false; mp.rematchPending = false;
+    mp.myReady = false; mp.rematchPending = false;
+    if (mp.role === 'host') {
+      for (const p of mp.players) p.ready = false;
+      mpHostSyncSelf();
+      mp.cidMatch = {};
+    } else if (mp.players[mp.myIdx]) {
+      mp.players[mp.myIdx].ready = false;
+    }
     mp.confirmOpen = false;
     mp.lobbyNotice = msg ? String(msg) : '';
     resetPauseCopy();
@@ -917,19 +1102,34 @@
   }
 
   function mpRenderLobby() {
-    mpEnsureClasses();
-    const own = G.CLASSES[mp.myClass], opp = G.CLASSES[mp.oppClass];
-    dom.mpYouNick.textContent = mp.nick || 'YOU';
-    dom.mpYouShip.textContent = own ? own.name + ' · ' + own.th : '';
-    dom.mpOppNick.textContent = mp.oppNick || '—';
-    dom.mpOppShip.textContent = opp ? opp.name + ' · ' + opp.th : '—';
-    dom.mpYouReady.textContent = mp.myReady ? 'พร้อมแล้ว ✓' : 'ยังไม่พร้อม';
-    dom.mpYouReady.className = 'mp-ready' + (mp.myReady ? ' is-on' : '');
-    dom.mpOppReady.textContent = mp.oppReady ? 'พร้อมแล้ว ✓' : 'ยังไม่พร้อม';
-    dom.mpOppReady.className = 'mp-ready mp-ready--rival' + (mp.oppReady ? ' is-on' : '');
-    const label = dom.btnMpReady.querySelector('span');
-    if (label) label.textContent = mp.myReady ? 'ยกเลิกพร้อม' : 'พร้อม!';
-    dom.btnMpReady.classList.toggle('is-ready-on', mp.myReady);
+    const list = mp.players;
+    const n = list.length;
+    const me = mp.myIdx;
+    if (list[me]) { mp.myClass = list[me].cls; mp.myReady = !!list[me].ready; }
+    let html = '';
+    for (let h = 0; h < n; h++) {
+      const pl = list[h];
+      const def = G.CLASSES[pl.cls] || G.CLASSES.mail;
+      const isSelf = h === me;
+      const isHost = h === 0;
+      const tag = isSelf ? 'YOU' : (isHost ? 'HOST' : 'RIVAL');
+      const tagCls = 'mp-ptag' + (isSelf ? '' : (isHost ? ' mp-ptag--host' : ' mp-ptag--rival'));
+      const cardCls = 'mp-player ' + (isSelf ? 'mp-player--you' : 'mp-player--rival');
+      html += '<div class="' + cardCls + '" style="--accent:' + (CLASS_ACCENT[pl.cls] || '#f49455') + '">' +
+        '<div class="mp-player-top"><span class="' + tagCls + '">' + tag + '</span>' +
+        '<span class="mp-ready' + (pl.ready ? ' is-on' : '') + '">' + (pl.ready ? 'พร้อม ✓' : 'ยังไม่พร้อม') + '</span></div>' +
+        '<strong>' + escapeHtml(pl.nick) + '</strong>' +
+        '<em>' + def.name + ' · ' + def.th + '</em></div>';
+    }
+    if (n < MAX_SHIPS) {
+      html += '<div class="mp-player mp-player--empty">' +
+        '<div class="mp-player-top"><span class="mp-ptag mp-ptag--empty">OPEN</span></div>' +
+        '<strong>ช่องว่าง</strong><em>รหัส ' + escapeHtml(mp.code || '----') + ' · เข้าได้อีก ' + (MAX_SHIPS - n) + ' คน</em></div>';
+    }
+    dom.mpPlayers.innerHTML = html;
+    dom.mpPlayers.classList.toggle('is-solo', n < 2);
+    dom.mpLobbyCode.textContent = mp.code || '----';
+    dom.mpLobbyCount.textContent = 'ผู้เล่น ' + n + ' / ' + MAX_SHIPS;
     dom.mpShipCards.innerHTML = G.CLASS_ORDER.map((id, i) => shipCardHTML(id, i, mp.myClass)).join('');
     dom.mpShipCards.querySelectorAll('.ship-card').forEach((el) => {
       el.addEventListener('click', () => {
@@ -937,11 +1137,19 @@
         mpSetClass(el.getAttribute('data-class'));
       });
     });
+    const label = dom.btnMpReady.querySelector('span');
+    if (label) label.textContent = mp.myReady ? 'ยกเลิกพร้อม' : 'พร้อม!';
+    dom.btnMpReady.classList.toggle('is-ready-on', mp.myReady);
     let hint;
-    if (mp.myReady && mp.oppReady) hint = 'ทั้งคู่พร้อมแล้ว! กำลังเริ่มการต่อสู้…';
-    else if (mp.oppReady) hint = 'คู่ต่อสู้พร้อมแล้ว! กด “พร้อม!” เพื่อเริ่ม';
-    else if (mp.myReady) hint = 'คุณพร้อมแล้ว — รอคู่ต่อสู้กดพร้อม…';
-    else hint = 'เลือกเรือของคุณ แล้วกด “พร้อม!” — เมื่อทั้งคู่พร้อม การต่อสู้จะเริ่มทันที';
+    const others = [];
+    for (let h = 0; h < n; h++) if (h !== me) others.push(list[h]);
+    const allReady = n >= 2 && list.every((p) => p.ready);
+    const othersReady = others.length > 0 && others.every((p) => p.ready);
+    if (allReady) hint = 'ทุกคนพร้อมแล้ว! กำลังเริ่มการต่อสู้…';
+    else if (othersReady && !mp.myReady) hint = (others.length === 1 ? 'คู่ต่อสู้พร้อมแล้ว! ' : 'เพื่อนทุกคนพร้อมแล้ว! ') + 'กด “พร้อม!” เพื่อเริ่ม';
+    else if (mp.myReady) hint = 'คุณพร้อมแล้ว — รอเพื่อนคนอื่นกดพร้อม…';
+    else if (n < 2) hint = 'แชร์รหัสห้อง ' + (mp.code || '----') + ' ให้เพื่อนเปิดเว็บนี้ → เล่นกับเพื่อน → ใส่รหัส → เข้าร่วม (ห้องละได้ถึง 5 คน)';
+    else hint = 'เลือกเรือของคุณ แล้วกด “พร้อม!” — เมื่อทุกคนในห้องพร้อม การต่อสู้จะเริ่มทันที';
     if (mp.lobbyNotice && !mp.myReady) hint = mp.lobbyNotice;
     dom.mpLobbyHint.textContent = hint;
   }
@@ -949,13 +1157,17 @@
   function mpSetClass(id) {
     if (phase !== 'mp' || mp.view !== 'lobby' || !mp.room || !mp.room.isConnected() || mp.inMatch) return;
     if (!G.CLASSES[id] || id === mp.myClass) return;
-    mp.myClass = id;
-    mp.myReady = false;
-    mp.lobbyNotice = '';
+    const me = mp.myIdx;
+    if (!mp.players[me]) return;
+    mp.players[me].cls = id;
+    mp.players[me].ready = false;
+    mp.myClass = id; mp.myReady = false; mp.lobbyNotice = '';
     clearTimeout(mp.startTimer); mp.startTimer = null;
-    mp.room.send({ t: 'lobby', cls: mp.myClass, ready: 0 });
+    if (mp.role === 'host') { mpHostSyncSelf(); mpHostBroadcastRoster(); }
+    else mp.room.send({ t: 'lobby', cls: id, ready: 0 });
     mpStartAttract();
     mpRenderLobby();
+    mpMaybeStartMp();
     AM.Audio.play.ui();
   }
   function mpCycleClass(dir) {
@@ -965,9 +1177,14 @@
 
   function mpToggleReady() {
     if (phase !== 'mp' || mp.view !== 'lobby' || !mp.room || !mp.room.isConnected() || mp.inMatch) return;
-    mp.myReady = !mp.myReady;
-    mp.lobbyNotice = '';
-    mp.room.send({ t: 'lobby', cls: mp.myClass, ready: mp.myReady ? 1 : 0 });
+    const me = mp.myIdx;
+    if (!mp.players[me]) return;
+    const next = !mp.players[me].ready;
+    mp.players[me].ready = next;
+    mp.myReady = next; mp.lobbyNotice = '';
+    clearTimeout(mp.startTimer); mp.startTimer = null;
+    if (mp.role === 'host') { mpHostSyncSelf(); mpHostBroadcastRoster(); }
+    else mp.room.send({ t: 'lobby', cls: mp.players[me].cls, ready: next ? 1 : 0 });
     mpRenderLobby();
     AM.Audio.play.ui();
     mpMaybeStartMp();
@@ -975,38 +1192,67 @@
 
   function mpMaybeStartMp() {
     if (mp.role !== 'host' || mp.inMatch || phase !== 'mp' || mp.view !== 'lobby') return;
-    if (!mp.room || !mp.room.isConnected() || !(mp.myReady && mp.oppReady)) {
-      clearTimeout(mp.startTimer); mp.startTimer = null;
-      return;
-    }
+    const ok = !!(mp.room && mp.room.isConnected() && mp.players.length >= 2 && mp.players.every((p) => p.ready));
+    if (!ok) { clearTimeout(mp.startTimer); mp.startTimer = null; return; }
     if (mp.startTimer) return;
     mp.startTimer = setTimeout(() => {
       mp.startTimer = null;
       if (mp.role === 'host' && mp.active && !mp.inMatch && phase === 'mp' && mp.view === 'lobby' &&
-          mp.myReady && mp.oppReady && mp.room && mp.room.isConnected()) {
+          mp.room && mp.room.isConnected() && mp.players.length >= 2 && mp.players.every((p) => p.ready)) {
         mpHostBeginMatch();
       }
-    }, 750);
+    }, 800);
   }
 
+  // host: เริ่มแมตช์ให้ทุกคน (ส่ง start แบบ personalize: you = host index ของผู้รับ, players = roster เรียง host index)
   function mpHostBeginMatch() {
     if (mp.role !== 'host' || !mp.room || !mp.room.isConnected()) return;
-    mp.room.send({ t: 'start', hostCls: mp.myClass, guestCls: mp.oppClass });
-    mpStartMpMatch(mp.myClass, mp.oppClass);
+    if (mp.players.length < 2) { mpHostGoLobby('ต้องมีผู้เล่นอย่างน้อย 2 คน — รอเพื่อนเข้าห้องก่อนแล้วค่อยเริ่ม'); return; }
+    const roster = mp.players.map((p, i) => ({ nick: p.nick, cls: G.CLASSES[p.cls] ? p.cls : (i === 0 ? 'mail' : 'bulwark') }));
+    mp.matchPlayers = roster;
+    mp.cidMatch = {};
+    for (let i = 1; i < mp.players.length; i++) {
+      const cid = mp.cids[i];
+      if (!cid) continue;
+      mp.cidMatch[cid] = i;
+      mp.room.sendTo(cid, { t: 'start', you: i, players: roster });
+    }
+    mp.myIdx = 0;
+    mpStartMpMatch();
   }
 
-  // เริ่มแมตช์ multiplayer ฝั่ง local: ships[0] = เรา, ships[1] = คู่ต่อสู้
-  function mpStartMpMatch(myCls, oppCls) {
-    if (!G.CLASSES[myCls]) myCls = 'mail';
-    if (!G.CLASSES[oppCls]) oppCls = 'bulwark';
+  function mpHostRematch() {
+    if (mp.role !== 'host' || !mp.room || !mp.room.isConnected()) return;
+    mpHostBeginMatch();
+  }
+
+  // เริ่มแมตช์ multiplayer ฝั่ง local — ใช้ mp.matchPlayers (host index) + mp.myIdx ของเรา
+  function mpStartMpMatch() {
     blurFocus();
+    if (!mp.matchPlayers || !mp.matchPlayers.length) mp.matchPlayers = mp.players.map((p) => ({ nick: p.nick, cls: p.cls }));
+    if (mp.matchPlayers.length < 2) { if (mp.role === 'host') mpHostGoLobby(null); return; }
+    const n = mp.matchPlayers.length;
+    mp.myIdx = clamp(mp.myIdx | 0, 0, n - 1);
+    mpComputeOrder(n, mp.myIdx);
+    const classes = mp.order.map((h, li) => {
+      const pl = mp.matchPlayers[h];
+      return (pl && G.CLASSES[pl.cls]) ? pl.cls : (li === 0 ? 'mail' : 'bulwark');
+    });
     clearTimeout(mp.startTimer); mp.startTimer = null;
-    mp.myClass = myCls; mp.oppClass = oppCls;
-    mp.myReady = true; mp.oppReady = true;
-    mp.inMatch = true; mp.rematchPending = false; mp.confirmOpen = false; mp.busy = false;
-    mpResetInputs();
-    mp.snapAcc = 0; mp.eventQueue.length = 0;
-    mp.lastInputAt = state.t;
+    mp.inMatch = true; mp.rematchPending = false; mp.confirmOpen = false; mp.busy = false; mp.lobbyNotice = '';
+    for (const p of mp.players) p.ready = false;
+    mp.myReady = false;
+    // host: เตรียม input ของ guest แต่ละคน (index = host index = local index ของ host)
+    mp.remoteInputs = [];
+    mp.inputAt = [];
+    for (let i = 0; i < n; i++) {
+      mp.remoteInputs.push(i === 0 ? null : mpMakeNetInput());
+      mp.inputAt.push(state.t);
+    }
+    mp.chargeHold.port = mp.chargeHold.star = mp.chargeHold.bow = false;
+    mp.chargeLock.port = mp.chargeLock.star = mp.chargeLock.bow = false;
+    mp.snapAcc = 0; mp.eventQueue.length = 0; mp.killQueue.length = 0;
+    if (mp.role === 'host' && mp.room) mp.room.rejectReason = 'busy';
     resetPauseCopy();
     cancelPlayerCharge();
     clearWorldFx();
@@ -1014,7 +1260,7 @@
     dom.menu.hidden = true;
     dom.pauseScreen.hidden = true;
     dom.resultScreen.hidden = true;
-    sim.reset(myCls, oppCls);
+    sim.resetRoster(classes);
     attachShipVisuals();
     configureHudForMatch();
     cam.yawOff = 0; cam.pitchOff = 0; cam.zoom = 1;
@@ -1030,36 +1276,33 @@
 
   function mpResultRematch() {
     if (!mp.room || !mp.room.isConnected()) { mpOnPeerGone(); return; }
-    if (mp.role === 'host') {
-      mpHostBeginMatch();
-      return;
-    }
+    if (mp.role === 'host') { mpHostRematch(); return; }
     if (mp.rematchPending) return;
     mp.rematchPending = true;
     mp.room.send({ t: 'rematch' });
     const label = dom.btnRematch.querySelector('span');
-    if (label) label.textContent = 'ขอสู้ใหม่แล้ว — รอคู่ต่อสู้…';
+    if (label) label.textContent = 'ขอสู้ใหม่แล้ว — รอเจ้าของห้อง…';
     AM.Audio.play.ui();
   }
 
+  // ปุ่ม "กลับห้องเลือกเรือ" / Esc ตอนหน้าผล
   function mpReturnToLobby(sendMsg, notice) {
     if (!mp.room || !mp.room.isConnected()) { mpOnPeerGone(); return; }
-    const room = mp.room;
-    if (sendMsg) room.send({ t: 'toLobby', msg: notice || '' });
-    mpEnterLobby(notice || null);
-    // แจ้งคลาส/ready ปัจจุบันให้อีกฝ่ายอัปเดตหน้าห้อง (ผู้รับไม่ตอบกลับ)
-    room.send({ t: 'lobby', cls: mp.myClass, ready: 0 });
+    if (mp.role === 'host') mpHostGoLobby(null);
+    else mp.room.send({ t: 'toLobby' });
   }
 
+  // ยอมแพ้ระหว่างดวล (จากแผงยืนยันออกจากห้อง) — เรือ שלנוจม รอบดวลยังเล่นต่อจนจบ
   function mpForfeitToLobby() {
     if (!mp.inMatch) return;
-    mp.inMatch = false; mp.confirmOpen = false;
+    mp.confirmOpen = false;
     resetPauseCopy(); dom.pauseScreen.hidden = true;
-    mpReturnToLobby(true, 'คู่ต่อสู้ขอยอมแพ้/ออกจากการต่อสู้ — กลับมาอยู่ในห้องรอแล้ว');
-    mp.lobbyNotice = 'คุณออกจากการต่อสู้แล้ว — กด “พร้อม!” เพื่อเริ่มรอบใหม่ได้เลย';
-    mpRenderLobby();
+    if (mp.role === 'host') mp.killQueue.push(0);
+    else if (mp.room && mp.room.isConnected()) mp.room.send({ t: 'forfeit' });
+    AM.Audio.play.ui();
   }
 
+  // กลับหน้า "เล่นกับเพื่อน" (ใช้เมื่อเจ้าของห้องหลุด / ห้องปิด / ข้อผิดพลาดร้ายแรง)
   function mpOnPeerGone(note) {
     const wasMatch = mp.inMatch;
     mpCloseRoom(false);
@@ -1078,25 +1321,127 @@
 
   function mpOnRoomError(type) {
     mpCloseRoom(false);
-    if (phase !== 'mp') { openMpScreen(mpErrText(type), 'error'); return; }
     mpShowView('home');
     mpSetMsg(mpErrText(type), 'error');
+    if (phase !== 'mp') { openMpScreen(mpErrText(type), 'error'); return; }
     mpStartAttract();
+    AM.Audio.play.denied();
   }
 
-  function mpOnInput(msg) {
-    const gi = mp.guestInput;
-    gi.steer = clamp(+msg.steer || 0, -1, 1);
-    gi.throttle = clamp(+msg.throttle || 0, -1, 1);
-    gi.firePort = !!msg.fp; gi.fireStar = !!msg.fs; gi.fireBow = !!msg.fb;
-    if (msg.boost) gi.boost = true;
-    if (msg.skill) gi.skill = true;
-    if (msg.ammo >= 0 && msg.ammo <= 3) gi.ammo = msg.ammo;
-    mp.lastInputAt = state.t;
+  /* ── ระหว่างดวล: ข้อความ + snapshot ── */
+
+  function mpOnHostData(cid, msg) {
+    switch (msg.t) {
+      case 'ping':
+        mp.room.sendTo(cid, { t: 'pong' });
+        break;
+      case 'hello':
+        mpHostOnHello(cid, msg);
+        break;
+      case 'lobby': {
+        const i = mp.cids.indexOf(cid);
+        if (i <= 0 || mp.inMatch) return;
+        const pl = mp.players[i];
+        if (!pl) return;
+        if (G.CLASSES[msg.cls]) pl.cls = msg.cls;
+        pl.ready = !!msg.ready;
+        clearTimeout(mp.startTimer); mp.startTimer = null;
+        mpHostBroadcastRoster();
+        if (phase === 'mp' && mp.view === 'lobby') { mpStartAttract(); mpRenderLobby(); mpMaybeStartMp(); }
+        break;
+      }
+      case 'in': {
+        if (!mp.inMatch) return;
+        const hi = mp.cidMatch[cid];
+        if (hi === undefined || hi <= 0) return;
+        const inp = mp.remoteInputs[hi];
+        if (!inp) return;
+        inp.steer = clamp(+msg.steer || 0, -1, 1);
+        inp.throttle = clamp(+msg.throttle || 0, -1, 1);
+        inp.firePort = !!msg.fp; inp.fireStar = !!msg.fs; inp.fireBow = !!msg.fb;
+        if (msg.boost) inp.boost = true;
+        if (msg.skill) inp.skill = true;
+        if (msg.ammo >= 0 && msg.ammo <= 3) inp.ammo = msg.ammo;
+        mp.inputAt[hi] = state.t;
+        break;
+      }
+      case 'rematch':
+        if (!mp.inMatch) return;
+        if (phase === 'result' || phase === 'roundOver') mpHostRematch();
+        break;
+      case 'toLobby':
+        if (mp.inMatch || phase === 'result' || phase === 'roundOver') mpHostGoLobby(null);
+        break;
+      case 'forfeit': {
+        if (!mp.inMatch) return;
+        const hi = mp.cidMatch[cid];
+        if (hi !== undefined && hi > 0) mp.killQueue.push(hi);
+        break;
+      }
+      case 'leave':
+        mpHostRemovePlayer(cid);
+        break;
+      default: break;
+    }
   }
-  function mpNeutralizeGuestInput() {
-    const gi = mp.guestInput;
-    gi.steer = 0; gi.throttle = 0; gi.firePort = gi.fireStar = gi.fireBow = false;
+
+  function mpOnGuestData(cid, msg) {
+    switch (msg.t) {
+      case 'pong': break;
+      case 'welcome': {
+        if (mp.role !== 'guest') return;
+        mpApplyRoster(msg.players, msg.you);
+        mpEnterLobby(null);
+        break;
+      }
+      case 'roster': {
+        if (mp.role !== 'guest' || mp.inMatch) return;
+        mpApplyRoster(msg.players, msg.you);
+        mp.rematchPending = false;
+        if (phase === 'mp' && mp.view === 'lobby') {
+          mpStartAttract();
+          mpRenderLobby();
+        }
+        break;
+      }
+      case 'start': {
+        if (mp.role !== 'guest') return;
+        if (!Array.isArray(msg.players) || msg.players.length < 2) return;
+        mp.matchPlayers = msg.players.slice(0, MAX_SHIPS).map((p) => ({
+          nick: mpSanitizeNick(p.nick), cls: G.CLASSES[p.cls] ? p.cls : 'mail'
+        }));
+        mp.myIdx = clamp(msg.you | 0, 0, mp.matchPlayers.length - 1);
+        mp.rematchPending = false;
+        mpStartMpMatch();
+        break;
+      }
+      case 'snap':
+        if (mp.role === 'guest') mpOnSnapshot(msg);
+        break;
+      case 'toLobby': {
+        if (mp.role !== 'guest') return;
+        mp.inMatch = false; mp.rematchPending = false; mp.confirmOpen = false;
+        if (Array.isArray(msg.players)) mpApplyRoster(msg.players, msg.you);
+        mpEnterLobby(msg.msg ? String(msg.msg) : null);
+        break;
+      }
+      case 'reject': {
+        mpCloseRoom(false);
+        const txt = mpErrText(msg.reason === 'busy' ? 'busy' : 'full');
+        mpShowView('home');
+        mpSetMsg(txt, 'error');
+        mpStartAttract();
+        if (phase !== 'mp') { openMpScreen(txt, 'error'); } else { AM.Audio.play.denied(); }
+        break;
+      }
+      default: break;
+    }
+  }
+
+  function mpOnData(cid, msg) {
+    if (!msg || typeof msg !== 'object') return;
+    mp.heardAt[cid] = state.t;
+    if (mp.role === 'host') mpOnHostData(cid, msg); else mpOnGuestData(cid, msg);
   }
 
   function mpSendInput(inp) {
@@ -1108,12 +1453,13 @@
     });
   }
 
-  // guest: รับ snapshot จาก host แล้วอัปเดต sim ท้องถิ่น (สลับ index: host = ships[1], เรา = ships[0])
+  // guest: รับ snapshot จาก host (host index → local index ผ่าน mp.toLocal)
   function mpOnSnapshot(msg) {
     if (mp.role !== 'guest' || !mp.inMatch) return;
     mp.recvCount++;
     const evs = AM.Net.applySnapshot(sim, msg, {
-      swap: true,
+      toLocal: mp.toLocal,
+      localIdx: 0,
       localChargeFilter: (key, netCharge) => {
         if (mp.chargeHold[key]) return false; // กำลังชาร์จเองอยู่ → ใช้ค่าที่ทำนายไว้
         if (mp.chargeLock[key]) {             // เพิ่งปล่อยไก → รอจนกว่า host จะยิงจบ
@@ -1159,7 +1505,6 @@
 
   // guest: ระหว่างรับ snapshot ห่าง ๆ ให้ extrapolate การเคลื่อนที่ล่วงหน้าแบบ dead-reckoning
   function mpGuestAdvance(dtReal) {
-    // projectiles: เคลื่อนที่ตามฟิสิกส์เดียวกัน แล้ว snap กลับเมื่อ snapshot มา
     const projs = sim.projectiles;
     for (let i = projs.length - 1; i >= 0; i--) {
       const p = projs[i];
@@ -1170,7 +1515,7 @@
       if (p.y < FLIGHT_Y - 4.3) projs.splice(i, 1);
     }
     if (phase === 'fight') {
-      for (let i = 0; i < 2; i++) {
+      for (let i = 0; i < sim.ships.length; i++) {
         const s = sim.ships[i];
         if (!s || !s.alive) continue;
         s.hdg += s.angVel * dtReal;
@@ -1194,14 +1539,21 @@
     }
   }
 
-  // heartbeat (กันคู่ต่อสู้หายเงียบ ๆ โดยไม่มี event close) + host ส่ง snapshot 30Hz พร้อม event
+  // heartbeat + host ส่ง snapshot 30Hz พร้อม event ที่เกิดตั้งแต่รอบที่แล้ว (broadcast ให้ทุก guest)
   function mpNetTick(dtReal) {
     if (!mp.active || !mp.room || !mp.room.isConnected()) return;
     mp.pingAcc += dtReal;
     if (mp.pingAcc >= 1.0) {
       mp.pingAcc = 0;
-      if (state.t - mp.lastHeardAt > 5.5) { mpOnPeerGone('คู่ต่อสู้หลุดการเชื่อมต่อ'); return; }
-      mp.room.send({ t: 'ping' });
+      if (mp.role === 'guest') {
+        if (state.t - (mp.heardAt[0] || 0) > 6.0) { mpOnPeerGone('การเชื่อมต่อกับห้องขาดหาย — กลับมาอยู่หน้าเล่นกับเพื่อนแล้ว'); return; }
+        mp.room.send({ t: 'ping' });
+      } else if (mp.role === 'host') {
+        for (const cid of mp.room.openIds()) {
+          const last = mp.heardAt[cid] || 0;
+          if (state.t - last > 6.5) mp.room.dropConn(cid);
+        }
+      }
     }
     if (!mp.inMatch || mp.role !== 'host') return;
     if (phase === 'mp' || phase === 'menu') return;
@@ -1214,69 +1566,6 @@
     if (mp.eventQueue.length) { snap.ev = mp.eventQueue.slice(); mp.eventQueue.length = 0; }
     mp.room.send(snap);
     mp.snapCount++;
-  }
-
-  function mpOnData(msg) {
-    if (!msg || typeof msg !== 'object') return;
-    mp.lastHeardAt = state.t;
-    switch (msg.t) {
-      case 'ping':
-        break;
-      case 'hello': { // host: guest เข้ามาในห้อง
-        if (mp.role !== 'host' || mp.inMatch) return;
-        mp.oppNick = mpSanitizeNick(msg.nick);
-        mp.oppClass = G.CLASSES[msg.cls] ? msg.cls : 'mail';
-        mp.oppReady = false; mp.myReady = false; mp.rematchPending = false;
-        mp.room.send({ t: 'welcome', nick: mp.nick, cls: mp.myClass });
-        mpEnterLobby(null);
-        break;
-      }
-      case 'welcome': { // guest: ได้ข้อมูลเจ้าของห้อง
-        if (mp.role !== 'guest') return;
-        mp.oppNick = mpSanitizeNick(msg.nick);
-        mp.oppClass = G.CLASSES[msg.cls] ? msg.cls : 'bulwark';
-        mp.oppReady = false; mp.myReady = false;
-        mpEnterLobby(null);
-        mp.room.send({ t: 'lobby', cls: mp.myClass, ready: 0 });
-        break;
-      }
-      case 'lobby': { // อัปเดตเรือ/สถานะพร้อมของอีกฝ่าย
-        if (mp.inMatch) return;
-        if (G.CLASSES[msg.cls]) mp.oppClass = msg.cls;
-        mp.oppReady = !!msg.ready;
-        mp.rematchPending = false;
-        if (phase === 'mp' && mp.view === 'lobby' && mp.active) {
-          mpStartAttract();
-          mpRenderLobby();
-          mpMaybeStartMp();
-        }
-        break;
-      }
-      case 'start': { // guest: host เริ่มแมตช์
-        if (mp.role !== 'guest') return;
-        const my = G.CLASSES[msg.guestCls] ? msg.guestCls : mp.myClass;
-        const opp = G.CLASSES[msg.hostCls] ? msg.hostCls : mp.oppClass;
-        mpStartMpMatch(my, opp);
-        break;
-      }
-      case 'in':
-        if (mp.role === 'host') mpOnInput(msg);
-        break;
-      case 'snap':
-        if (mp.role === 'guest') mpOnSnapshot(msg);
-        break;
-      case 'rematch': // guest ขอสู้ใหม่
-        if (mp.role !== 'host' || !mp.inMatch) return;
-        if (phase === 'result' || phase === 'roundOver') mpHostBeginMatch();
-        break;
-      case 'toLobby':
-        if (mp.room && mp.room.isConnected()) mpEnterLobby((msg && msg.msg) ? String(msg.msg) : null);
-        break;
-      case 'leave':
-        mpOnPeerGone('คู่ต่อสู้ออกจากห้องแล้ว');
-        break;
-      default: break;
-    }
   }
 
   /* ── Input ──────────────────────────────────────────────── */
@@ -1626,9 +1915,47 @@
     dom.bubbleLayer.appendChild(el);
     return { el, inner: null, active: false, until: 0, since: 0, priority: 0, kind: '' };
   }
-  const bubbles = [null, null]; // filled after DOM exists in init
+  const bubbles = new Array(MAX_SHIPS).fill(null); // filled after DOM exists in init
   const bubbleTimes = [];
   const scheduled = [];
+  const nameTags = new Array(MAX_SHIPS).fill(null); // ป้ายชื่อนักบินเหนือเรือ (โหมดเพื่อน)
+
+  function makeNameTagEl() {
+    const el = document.createElement('div');
+    el.className = 'nametag';
+    el.style.display = 'none';
+    dom.nameTagLayer.appendChild(el);
+    return { el, lastText: '', lastCls: '', shown: false };
+  }
+
+  // ป้ายชื่อเหนือเรือทุกลำในโหมดเพื่อน — บอกว่าใครเป็นใครตอนเล่น 3–5 คน (พร้อมสีประจำคลาส)
+  function updateNameTags() {
+    const show = mp.active && mp.inMatch && !mpIsLobbyLike() && !!state.viewProj && state.width > 0;
+    const n = nships();
+    for (let i = 0; i < MAX_SHIPS; i++) {
+      const nt = nameTags[i];
+      if (!nt) continue;
+      const s = i < n ? sim.ships[i] : null;
+      const mat = shipMatrices[i];
+      if (!show || !s || !mat || s.gone) {
+        if (nt.shown) { nt.shown = false; nt.el.style.display = 'none'; }
+        continue;
+      }
+      const info = localPlayerInfo(i);
+      const nick = i === 0 ? ((mp.players[mp.myIdx] && mp.players[mp.myIdx].nick) || mp.nick || 'YOU') : ((info && info.nick) || 'RIVAL');
+      const text = nick + ' · ' + s.def.name;
+      if (text !== nt.lastText) { nt.lastText = text; nt.el.textContent = text; }
+      const cls = 'nametag' + (i === 0 ? ' is-self' : ' is-rival') + (s.alive ? '' : ' is-dead');
+      if (cls !== nt.lastCls) { nt.lastCls = cls; nt.el.className = cls; }
+      const anchor = M.point(mat, [0.4, 21.6, 0]);
+      const p = projectWorld(anchor[0], anchor[1], anchor[2]);
+      if (!p) { if (nt.shown) { nt.shown = false; nt.el.style.display = 'none'; } continue; }
+      nt.el.style.transform = 'translate3d(' + p.x.toFixed(1) + 'px,' + p.y.toFixed(1) + 'px,0) translate(-50%,-100%)';
+      nt.el.style.opacity = s.alive ? '1' : '0.4';
+      nt.el.style.setProperty('--accent', CLASS_ACCENT[s.classId] || '#f49455');
+      if (!nt.shown) { nt.shown = true; nt.el.style.display = ''; }
+    }
+  }
 
   function pickLine(cat) {
     const arr = G.LINES[cat];
@@ -1637,7 +1964,7 @@
   }
 
   function showBubble(idx, text, kind, priority, dur) {
-    if (idx !== 0 && idx !== 1) return;
+    if (idx < 0 || idx >= MAX_SHIPS) return;
     const b = bubbles[idx];
     if (!b) return;
     const now = sim ? sim.time : state.t;
@@ -1646,7 +1973,7 @@
       if (priority === b.priority && now - b.since < 0.35) return;
     }
     b.kind = kind || 'info';
-    b.el.className = 'bubble' + (idx === 1 ? ' is-enemy' : '') + ' bubble--' + b.kind + (b.active ? ' is-visible' : '');
+    b.el.className = 'bubble' + (idx !== 0 ? ' is-enemy' : '') + ' bubble--' + b.kind + (b.active ? ' is-visible' : '');
     const inner = document.createElement('div');
     inner.className = 'bubble-inner';
     inner.textContent = text;
@@ -1690,7 +2017,7 @@
   }
   function shipForward(s) { return [Math.cos(s.hdg), -Math.sin(s.hdg)]; }
   function shipStarboard(s) { return [Math.sin(s.hdg), Math.cos(s.hdg)]; }
-  function idxOf(s) { return s === sim.ships[0] ? 0 : 1; }
+  function idxOf(s) { return sim.ships.indexOf(s); }
   function panOfWorld(x, z) {
     const dx = x - state.eye[0], dz = z - state.eye[2];
     const vl = Math.hypot(state.fwd[0], state.fwd[2]) || 1;
@@ -1833,7 +2160,7 @@
           spawnDebris(hx, hy, hz, 3, 4.2, null, { size: 0.55 });
           // localized hull damage: กระสุนโดนส่วนไหน ชิ้นส่วนตรงนั้นหักและหายไปจากโมเดล
           if (ev.kind !== 'ram' && ev.kind !== 'bump') {
-            const tgt = ev.target, vis = ti === 0 ? playerVisual : enemyVisual;
+            const tgt = ev.target, vis = shipVisuals[ti];
             if (vis && tgt) {
               const tf = shipForward(tgt), ts = shipStarboard(tgt);
               const dwx = hx - tgt.x, dwz = hz - tgt.z;
@@ -2044,7 +2371,7 @@
           break;
         }
         case 'sinkStart': {
-          const i = idxOf(ev.ship), wi = 1 - i;
+          const i = idxOf(ev.ship);
           const mat = shipMatrices[i];
           const c = mat ? M.point(mat, [0.4, 3.0, 0]) : [ev.ship.x, FLIGHT_Y, ev.ship.z];
           fireBurst(c[0], c[1], c[2], 2.4);
@@ -2059,8 +2386,16 @@
           AM.Audio.play.boom(1.25);
           announce('K.O.!', 'danger', 1.9);
           showBubble(i, pickLine('dead'), 'hurt', 3, 2.3);
-          if (wi >= 0) {
-            scheduled.push({ at: sim.time + 0.75, fn: () => { if (!mpIsLobbyLike()) showBubble(wi, pickLine('kill'), 'kill', 3, 2.2); } });
+          // เรือลำอื่นที่ยังรอดอยู่ได้บับเบิลสมน้ำหน้า (โหมด 2 คน = ผู้ชนะ; 5 คน = ทุกลำที่ยังบินอยู่)
+          if (i >= 0) {
+            for (let k = 0; k < sim.ships.length; k++) {
+              if (k === i) continue;
+              scheduled.push({ at: sim.time + 0.75, fn: () => {
+                if (mpIsLobbyLike()) return;
+                const sk = sim.ships[k];
+                if (sk && sk.alive && !sk.dying) showBubble(k, pickLine('kill'), 'kill', 3, 2.2);
+              } });
+            }
           }
           break;
         }
@@ -2130,22 +2465,36 @@
   }
 
   function showResult() {
-    const p = sim.ships[0], e = sim.ships[1];
-    const win = sim.winner === p;
+    const ships = sim.ships;
+    const p = ships[0], e = ships[1] || ships[0];
+    const n = ships.length;
+    const draw = !sim.winner;
+    const win = !draw && sim.winner === p;
     const mpMatch = mp.active && mp.inMatch;
     setPhase('result');
-    dom.resultKicker.textContent = win ? 'VICTORY · SKY POST PREVAILS' : 'DEFEAT · MAIL LOST IN THE CLOUDS';
-    dom.resultTitle.textContent = win ? 'VICTORY!' : 'DEFEATED!';
+    dom.resultKicker.textContent = win ? 'VICTORY · SKY POST PREVAILS' : (draw ? 'DRAW · ALL SHIPS DOWN' : 'DEFEAT · MAIL LOST IN THE CLOUDS');
+    dom.resultTitle.textContent = win ? 'VICTORY!' : (draw ? 'DRAW!' : 'DEFEATED!');
     if (mpMatch) {
-      const oppName = mp.oppNick || 'คู่ต่อสู้';
-      dom.resultSub.textContent = win
-        ? 'ยิง ' + oppName + ' (' + e.def.name + ') ร่วงลงสู่ทะเลเมฆ!'
-        : oppName + ' (' + e.def.name + ') เป็นฝ่ายชนะ — กด Enter เพื่อขอสู้ใหม่อีกครั้ง!';
       const rl = dom.btnRematch.querySelector('span');
       if (rl) rl.textContent = 'สู้ใหม่อีกครั้ง';
       const cl = dom.btnChangeShip.querySelector('span');
       if (cl) cl.textContent = 'กลับห้องเลือกเรือ';
       mp.rematchPending = false;
+      if (n > 2) {
+        if (win) dom.resultSub.textContent = 'เรือลำสุดท้ายที่ยังบินอยู่! ยิงคู่ต่อสู้ครบ ' + (n - 1) + ' ลำร่วงลงทะเลเมฆ';
+        else if (draw) dom.resultSub.textContent = 'ทุกฝ่ายจมพร้อมกัน — ไม่มีผู้ชนะในรอบนี้';
+        else {
+          const wi = ships.indexOf(sim.winner);
+          const wInfo = localPlayerInfo(wi);
+          const wName = (wInfo && wInfo.nick) || 'คู่ต่อสู้';
+          dom.resultSub.textContent = wName + ' (' + sim.winner.def.name + ') เป็นเรือลำสุดท้ายที่รอด — กด Enter เพื่อขอสู้ใหม่!';
+        }
+      } else {
+        const oppName = (localPlayerInfo(1) && localPlayerInfo(1).nick) || 'คู่ต่อสู้';
+        dom.resultSub.textContent = win
+          ? 'ยิง ' + oppName + ' (' + e.def.name + ') ร่วงลงสู่ทะเลเมฆ!'
+          : oppName + ' (' + e.def.name + ') เป็นฝ่ายชนะ — กด Enter เพื่อขอสู้ใหม่อีกครั้ง!';
+      }
     } else {
       dom.resultSub.textContent = win
         ? 'ส่งจดหมายถึงเป้าหมายสำเร็จ! Corsair ' + e.def.name + ' ร่วงลงสู่ทะเลเมฆ'
@@ -2166,7 +2515,9 @@
       ['ใช้ Boost', st.boosts.toString() + '<small>ครั้ง</small>']
     ];
     dom.resultStats.innerHTML = boxes.map(([label, val]) => '<div class="rs-box"><span>' + label + '</span><strong>' + val + '</strong></div>').join('');
-    dom.resultScreen.querySelector('.result-card').classList.toggle('is-defeat', !win);
+    const card = dom.resultScreen.querySelector('.result-card');
+    card.classList.toggle('is-defeat', !win && !draw);
+    card.classList.toggle('is-draw', draw);
     dom.resultScreen.hidden = false;
     if (win) AM.Audio.play.victory(); else AM.Audio.play.defeat();
   }
@@ -2204,15 +2555,21 @@
         if (phase === 'fight') {
           if (mpHostStepping()) {
             const myInput = buildPlayerInput();
-            if (state.t - mp.lastInputAt > 0.6) mpNeutralizeGuestInput(); // กันเรือค้างถ้าข้อมูล guest ขาดหาย
-            sim.step(dtSim, myInput, { p2: mp.guestInput });
+            // กันเรือค้างถ้าข้อมูล guest คนนั้นขาดหายเกิน 0.6 วิ
+            for (let i = 1; i < mp.remoteInputs.length; i++) {
+              const inp = mp.remoteInputs[i];
+              if (!inp) continue;
+              if (state.t - (mp.inputAt[i] || 0) > 0.6) { inp.steer = 0; inp.throttle = 0; inp.firePort = inp.fireStar = inp.fireBow = false; }
+            }
+            sim.step(dtSim, myInput, { netInputs: mp.remoteInputs });
           } else if (debugAuto) sim.step(dtSim, null, { autoPlayer: true });
           else sim.step(dtSim, buildPlayerInput(), {});
-          // debug/QA: สั่งจบรอบจากในสเต็ปเดียวกับ event (ไม่ให้ event ถูกล้าง)
-          if (mp.debugKillIdx >= 0 && !sim.over) {
-            const vi = mp.debugKillIdx; mp.debugKillIdx = -1;
+          // คำสั่งจบรอบจากนอกสเต็ป (ยอมแพ้/ผู้เล่นหลุด/debug) — ทำหลัง step ในเฟรมเดียวกับ event จะได้ไม่ถูกล้าง
+          while (mp.killQueue.length) {
+            const vi = mp.killQueue.shift();
+            if (sim.over) continue;
             const victim = sim.ships[vi];
-            if (victim && victim.alive) sim.applyDamage(victim, 99999, 'debug', sim.ships[1 - vi]);
+            if (victim && victim.alive) sim.applyDamage(victim, 99999, 'forfeit', null);
           }
         }
       } else {
@@ -2237,16 +2594,25 @@
       wantDist = 34.5;
       tx = 0; tz = 0; ty = 9.2;
     } else {
-      const p = sim.ships[0], e = sim.ships[1];
-      tx = p.x * 0.55 + e.x * 0.45 + p.vx * 0.15;
-      tz = p.z * 0.55 + e.z * 0.45 + p.vz * 0.15;
-      ty = 9.0;
-      const sep = Math.hypot(p.x - e.x, p.z - e.z);
-      // จอแนวตั้ง (aspect < 1) มุมมองกว้างน้อยลง → ถอยกล้องออกเพื่อให้เห็นเรือทั้งสองลำ
+      const ships = sim.ships;
+      const p = ships[0];
       const aspectBoost = state.aspect < 1 ? clamp(1.02 / state.aspect, 1, 2.2) : 1;
       wantYaw = 0.52 + cam.yawOff;
       wantPitch = clamp(0.335 + cam.pitchOff, 0.12, 0.9);
-      wantDist = clamp((20.5 + sep * 0.74) * aspectBoost, 27 * Math.min(aspectBoost, 1.5), 43 * aspectBoost) * cam.zoom;
+      ty = 9.0;
+      if (ships.length > 2) {
+        // 3–5 คน (free-for-all): กล้องตามเรือของเรา พร้อมมองล่วงหน้าตามทิศที่บินอยู่เล็กน้อย
+        tx = p.x + p.vx * 0.22;
+        tz = p.z + p.vz * 0.22;
+        wantDist = clamp(33 * aspectBoost, 27 * Math.min(aspectBoost, 1.5), 48 * aspectBoost) * cam.zoom;
+      } else {
+        const e = ships[1] || p;
+        tx = p.x * 0.55 + e.x * 0.45 + p.vx * 0.15;
+        tz = p.z * 0.55 + e.z * 0.45 + p.vz * 0.15;
+        const sep = Math.hypot(p.x - e.x, p.z - e.z);
+        // จอแนวตั้ง (aspect < 1) มุมมองกว้างน้อยลง → ถอยกล้องออกเพื่อให้เห็นเรือทั้งสองลำ
+        wantDist = clamp((20.5 + sep * 0.74) * aspectBoost, 27 * Math.min(aspectBoost, 1.5), 47 * aspectBoost) * cam.zoom;
+      }
     }
     cam.yaw = damp(cam.yaw, wantYaw, lobbyLike ? 1.5 : 3.0, dt);
     cam.pitch = damp(cam.pitch, wantPitch, 2.6, dt);
@@ -2286,8 +2652,9 @@
   /* ── Ship transforms & world updates ────────────────────── */
 
   function computeShipMatrices() {
-    for (let i = 0; i < 2; i++) {
-      const s = sim.ships[i];
+    const n = sim.ships.length;
+    for (let i = 0; i < MAX_SHIPS; i++) {
+      const s = i < n ? sim.ships[i] : null;
       if (!s || s.gone) { shipMatrices[i] = null; continue; }
       const extraRoll = s.dying ? s.sinkRollDir * Math.min(1.6, s.sinkT * 0.62) : 0;
       shipMatrices[i] = M.mulAll(
@@ -2304,8 +2671,8 @@
       isl._model = M.mulAll(M.t(isl.pos[0], y, isl.pos[2]), M.ry(isl.rotY), M.rz(Math.sin(state.t * 0.23 + isl.phase) * 0.012));
     }
     // visual ship anims
-    for (let i = 0; i < 2; i++) {
-      const s = sim.ships[i], vis = i === 0 ? playerVisual : enemyVisual;
+    for (let i = 0; i < nships(); i++) {
+      const s = sim.ships[i], vis = shipVisuals[i];
       if (!vis) continue;
       const spd = Math.hypot(s.vx, s.vz);
       vis.s.propTarget = s.alive ? (s.boosting ? 20 : 6.2 + spd * 0.38) : 1.4;
@@ -2314,8 +2681,8 @@
     computeShipMatrices();
     // exhaust / status / boost visual emitters
     if (phase !== 'paused') {
-      for (let i = 0; i < 2; i++) {
-        const s = sim.ships[i], vis = i === 0 ? playerVisual : enemyVisual, mat = shipMatrices[i];
+      for (let i = 0; i < nships(); i++) {
+        const s = sim.ships[i], vis = shipVisuals[i], mat = shipMatrices[i];
         if (!mat || !vis) continue;
         // funnel steam
         const rate = s.alive ? (mpIsLobbyLike() ? 3.0 : (s.boosting ? 9.0 : 5.6)) : 0;
@@ -2514,7 +2881,7 @@
   function updateWorldUI(dt) {
     updateAimUI();
     // bubbles
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < nships(); i++) {
       const b = bubbles[i];
       if (!b) continue;
       const s = sim.ships[i], mat = shipMatrices[i];
@@ -2555,6 +2922,7 @@
       f.el.style.transform = 'translate3d(' + p.x.toFixed(1) + 'px,' + p.y.toFixed(1) + 'px,0) translate(-50%,-50%) scale(' + (f.scale * pop).toFixed(3) + ')';
       f.el.style.opacity = alpha.toFixed(3);
     }
+    updateNameTags();
     // sun bloom
     const sf = V.dot(SUN_DIR, state.fwd);
     if (sf > 0.1) {
@@ -2574,12 +2942,78 @@
   /* ── HUD update ─────────────────────────────────────────── */
 
   let prevGunReady = [true, true, true];
-  let lastStatusHtml = ['', ''];
+  let lastStatusHtml = new Array(MAX_SHIPS).fill('');
   let prevAmmoActive = -1;
+  const rivalUI = new Array(MAX_SHIPS).fill(null);
 
   function fmtTime(sec) {
     const s = Math.max(0, Math.floor(sec));
     return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  // แผงคู่ต่อสู้ด้านขวาบน (แสดงเมื่อมีผู้เล่น 3–5 คน — ในเกม 2 คนใช้แถบ VS เดิม)
+  function buildRivalsPanel() {
+    const ships = sim.ships;
+    for (let i = 0; i < MAX_SHIPS; i++) rivalUI[i] = null;
+    dom.hudEStatus.innerHTML = '';
+    lastStatusHtml[1] = '';
+    if (!dom.duelRivals) return;
+    if (ships.length <= 2) {
+      dom.duelRivals.hidden = true; dom.duelRivals.innerHTML = '';
+      app.classList.remove('is-ffa');
+      return;
+    }
+    app.classList.add('is-ffa');
+    dom.duelRivals.hidden = false;
+    let html = '<div class="rv-head"><span>RIVALS</span><em>' + (ships.length - 1) + ' ลำในสนาม</em></div>';
+    for (let i = 1; i < ships.length; i++) {
+      const s = ships[i];
+      const info = localPlayerInfo(i);
+      const nick = (info && info.nick) || ('RIVAL ' + i);
+      const col = CLASS_ACCENT[s.classId] || '#f49455';
+      html += '<div class="rv-row" data-i="' + i + '" style="--accent:' + col + '">' +
+        '<span class="rv-dot"></span>' +
+        '<div class="rv-main">' +
+          '<div class="rv-line"><strong class="rv-name">' + escapeHtml(nick) + '</strong><span class="rv-cls">' + s.def.name + '</span><span class="rv-status"></span></div>' +
+          '<div class="rv-bar"><i></i></div>' +
+        '</div>' +
+        '<span class="rv-hp"></span>' +
+      '</div>';
+    }
+    dom.duelRivals.innerHTML = html;
+    dom.duelRivals.querySelectorAll('.rv-row').forEach((row) => {
+      const i = parseInt(row.getAttribute('data-i'), 10);
+      rivalUI[i] = { row, fill: row.querySelector('.rv-bar i'), hp: row.querySelector('.rv-hp'), st: row.querySelector('.rv-status'), lastSt: '', lastHp: '', lastDead: null, lastLow: null };
+    });
+  }
+
+  function updateRivals() {
+    const ships = sim.ships;
+    for (let i = 1; i < ships.length; i++) {
+      const ui = rivalUI[i];
+      if (!ui) continue;
+      const s = ships[i];
+      const pct = clamp(s.hp / s.maxHp, 0, 1) * 100;
+      ui.fill.style.width = pct.toFixed(1) + '%';
+      const hpTxt = s.alive ? String(Math.ceil(Math.max(0, s.hp))) : 'DOWN';
+      if (hpTxt !== ui.lastHp) { ui.lastHp = hpTxt; ui.hp.textContent = hpTxt; }
+      const dead = !s.alive;
+      if (dead !== ui.lastDead) { ui.lastDead = dead; ui.row.classList.toggle('is-dead', dead); }
+      const low = s.alive && s.hp / s.maxHp < 0.3;
+      if (low !== ui.lastLow) { ui.lastLow = low; ui.row.classList.toggle('is-low', low); }
+      let st = '';
+      if (s.alive) {
+        if (s.buff.id && s.buff.time > 0) {
+          const bk = s.buff.id === 'express' ? 'express' : s.buff.id === 'ram' ? 'ram' : 'inferno';
+          const bn = s.buff.id === 'express' ? 'EXPRESS' : s.buff.id === 'ram' ? 'BREAKER' : 'INFERNO';
+          st += '<b class="rv-chip rv-chip--' + bk + '">' + bn + '</b>';
+        }
+        if (s.status.burn > 0) st += '<b class="rv-chip rv-chip--burn">BURN</b>';
+        if (s.status.slow > 0) st += '<b class="rv-chip rv-chip--slow">SLOW</b>';
+        if (s.status.mark > 0) st += '<b class="rv-chip rv-chip--mark">MARK</b>';
+      }
+      if (st !== ui.lastSt) { ui.lastSt = st; ui.st.innerHTML = st; }
+    }
   }
 
   function renderAmmoRow() {
@@ -2593,8 +3027,10 @@
 
   function updateHUD(dt) {
     if (mpIsLobbyLike()) return;
-    const p = sim.ships[0], e = sim.ships[1];
+    const ships = sim.ships;
+    const p = ships[0], e = ships[1] || ships[0];
     const pd = p.def, ed = e.def;
+    const nShips = ships.length;
 
     // HP bars
     const pPct = clamp(p.hp / p.maxHp, 0, 1) * 100;
@@ -2607,9 +3043,9 @@
     dom.hpE.classList.toggle('is-low', e.alive && e.hp / e.maxHp < 0.3);
     dom.hudTimer.textContent = fmtTime(sim.roundTime);
 
-    // status chips
-    for (let i = 0; i < 2; i++) {
-      const s = sim.ships[i];
+    // status chips (แถบหลัก: ผู้เล่น + คู่ต่อสู้ลำแรกเมื่อเล่น 2 คน; โหมด 3–5 คนใช้แผง RIVALS ด้านขวา)
+    for (let i = 0; i < Math.min(nShips, 2); i++) {
+      const s = ships[i];
       let html = '';
       if (s.alive) {
         if (s.buff.id && s.buff.time > 0) {
@@ -2626,6 +3062,7 @@
         (i === 0 ? dom.hudPStatus : dom.hudEStatus).innerHTML = html;
       }
     }
+    if (nShips > 2) updateRivals();
 
     // Boost
     const boostReady = p.boostEnergy >= 40 && p.boostCd <= 0 && p.boostTimer <= 0;
@@ -2940,9 +3377,9 @@
 
   function renderShips(t, S) {
     gl.useProgram(P.mesh.program);
-    for (let i = 0; i < 2; i++) {
-      const s = sim.ships[i], vis = i === 0 ? playerVisual : enemyVisual, mat = shipMatrices[i];
-      const extras = i === 0 ? playerExtras : enemyExtras;
+    for (let i = 0; i < nships(); i++) {
+      const s = sim.ships[i], vis = shipVisuals[i], mat = shipMatrices[i];
+      const extras = shipExtrasUI[i];
       if (!vis || !mat) continue;
       const look = shipLooks[i];
       // จังหวะ PERFECT: ตัวเรือสว่างวาบกระพริบเป็นจังหวะ (uTint > 1)
@@ -2977,8 +3414,8 @@
     gl.useProgram(P.sail.program);
     setLitUniforms(P.sail, S, false);
     setU1(P.sail, 'uTime', t);
-    for (let i = 0; i < 2; i++) {
-      const vis = i === 0 ? playerVisual : enemyVisual, mat = shipMatrices[i];
+    for (let i = 0; i < nships(); i++) {
+      const vis = shipVisuals[i], mat = shipMatrices[i];
       if (!vis || !mat) continue;
       for (let k = 0; k < vis.sails.length; k++) drawSail(vis.sails[k], mat);
     }
@@ -3158,8 +3595,8 @@
     };
     const flick = (phase) => 1 + 0.1 * (Math.sin(t * 7.1 + phase) * 0.7 + Math.sin(t * 13.3 + phase * 2.1) * 0.3);
     // ship lights
-    for (let i = 0; i < 2; i++) {
-      const vis = i === 0 ? playerVisual : enemyVisual, mat = shipMatrices[i];
+    for (let i = 0; i < nships(); i++) {
+      const vis = shipVisuals[i], mat = shipMatrices[i];
       const s = sim.ships[i];
       if (!vis || !mat || !s.alive) continue;
       const glowCol = C(shipLooks[i].glow || '#ffb162');
@@ -3286,7 +3723,7 @@
       add(b.x, by, b.z, 2.5, scaleC(BEACON_GLOW, 1.2), 0.24 * tw + 0.08);
     }
     // burning-status glow & lowHP embers
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < nships(); i++) {
       const s = sim.ships[i], mat = shipMatrices[i];
       if (!mat || !s.alive) continue;
       if (s.status.burn > 0) {
@@ -3405,8 +3842,10 @@
     chooseRival();
     sim.reset(selectedClass, rivalClass);
 
-    bubbles[0] = makeBubbleEl(false);
-    bubbles[1] = makeBubbleEl(true);
+    for (let i = 0; i < MAX_SHIPS; i++) {
+      bubbles[i] = makeBubbleEl(i !== 0);
+      nameTags[i] = makeNameTagEl();
+    }
 
     attachShipVisuals();
     renderMenuCards();
@@ -3441,7 +3880,7 @@
       openMpScreen, mpCreateRoom, mpJoinRoom, mpSetClass, mpToggleReady, mpResultRematch, mpReturnToLobby,
       mpEnterLobby, mpHostBeginMatch, mpForfeitToLobby,
       get mpView() { return mp.view; },
-      debugKill(idx) { mp.debugKillIdx = idx | 0; },
+      debugKill(idx) { mp.killQueue.push(idx | 0); },
       setAuto(v) { debugAuto = !!v; },
       skipCountdown() { if (phase === 'countdown') countdownT = 0.66; },
       finishRoundOver() { if (!resultShown && sim.over) { roundOverT = 3.2; updatePhase(0.016); } },
@@ -3483,11 +3922,28 @@
               if (phase === 'fight') {
                 if (mpHostStepping()) {
                   const myInput = buildPlayerInput();
-                  if (state.t - mp.lastInputAt > 0.6) mpNeutralizeGuestInput();
-                  sim.step(dt, myInput, { p2: mp.guestInput });
+                  for (let i = 1; i < mp.remoteInputs.length; i++) {
+                    const inp = mp.remoteInputs[i];
+                    if (inp && state.t - (mp.inputAt[i] || 0) > 0.6) { inp.steer = 0; inp.throttle = 0; inp.firePort = inp.fireStar = inp.fireBow = false; }
+                  }
+                  sim.step(dt, myInput, { netInputs: mp.remoteInputs });
+                  while (mp.killQueue.length) {
+                    const vi = mp.killQueue.shift();
+                    if (sim.over) continue;
+                    const victim = sim.ships[vi];
+                    if (victim && victim.alive) sim.applyDamage(victim, 99999, 'forfeit', null);
+                  }
                   for (let qi = 0; qi < sim.events.length; qi++) mp.eventQueue.push(AM.Net.serializeEvent(sim.events[qi], sim));
                 } else if (opts.autoPlayer || debugAuto) sim.step(dt, null, { autoPlayer: true });
-                else sim.step(dt, buildPlayerInput(), {});
+                else {
+                  sim.step(dt, buildPlayerInput(), {});
+                  while (mp.killQueue.length) {
+                    const vi = mp.killQueue.shift();
+                    if (sim.over) continue;
+                    const victim = sim.ships[vi];
+                    if (victim && victim.alive) sim.applyDamage(victim, 99999, 'forfeit', null);
+                  }
+                }
               }
             } else {
               sim.step(dt, null, {});

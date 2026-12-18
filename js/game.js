@@ -12,7 +12,8 @@
 
   const SHIP_SCALE = 0.46;
   const FLIGHT_Y = 7.25;
-  const ARENA_R = 36; // ขยายแผนที่กว้างขึ้น ~1.5 เท่า
+  const ARENA_R = 48; // ขยายแผนที่สำหรับดวลสูงสุด 5 คน (เดิม 36 → 48: รัศมี +33%, พื้นที่ ~1.78 เท่า)
+  const MAX_SHIPS = 5; // ผู้เล่นสูงสุดในโหมดเพื่อน (host + guest สูงสุด 4 คน)
 
   // วิถีกระสุนแบบย้อยตามแรงโน้มถ่วง (ไม่ใช่เส้นตรง)
   const BALLISTICS = {
@@ -209,8 +210,9 @@
   }
 
   // พรีวิววิถีกระสุนสำหรับลูกศรชี้จุดกระทบ (ใช้สูตรเดียวกับกระสุนจริง)
-  // ถ้ามี target และวิถีตัดเรือเป้าหมาย จุดสิ้นสุดจะเป็นจุดกระทบที่ตัวเรือทันที
+  // target: เรือลำเดียว หรือ array ของเรือศัตรูทุกลำ — ถ้าวิถีตัดลำใดลำหนึ่ง จุดสิ้นสุดจะเป็นจุดกระทบที่เรือลำนั้น
   function predictShot(s, key, side, t, target) {
+    const targets = Array.isArray(target) ? target : (target ? [target] : []);
     const isBow = key === 'bow';
     const params = CHARGE[isBow ? 'bow' : 'side'];
     const c = clamp(t / params.full, 0, 1);
@@ -246,7 +248,12 @@
       y += vy * step; x += vx * step; z += vz * step;
       const tt = (i + 1) * step;
       hx = x; hy = y; hz = z;
-      if (target && target.alive && shotHitsTarget(x, y, z, target)) { hitTarget = true; pts.push(x, y, z); break; }
+      let struck = false;
+      for (let ti = 0; ti < targets.length; ti++) {
+        const tg = targets[ti];
+        if (tg && tg.alive && tg !== s && shotHitsTarget(x, y, z, tg)) { struck = true; break; }
+      }
+      if (struck) { hitTarget = true; pts.push(x, y, z); break; }
       if (tt >= nextSample) { pts.push(x, y, z); nextSample += 0.045; }
       if ((y <= planeY && vy < 0) || y < FLIGHT_Y - 4.3 || tt >= maxT) break;
     }
@@ -302,20 +309,42 @@
       arenaR: ARENA_R
     };
 
-    function reset(playerClass, enemyClass) {
-      const p = createShipState(playerClass, 'player');
-      const e = createShipState(enemyClass, 'enemy');
-      game.ships = [p, e];
-      // เริ่มแบบขนานกันคนละเลน ไม่พุ่งชนกันตั้งแต่ต้นรอบ (แผนที่กว้างขึ้น จึงเริ่มห่างกันขึ้น)
-      p.x = -11.0; p.z = 4.6; p.hdg = 0.0;
-      e.x = 11.0; e.z = -4.6; e.hdg = Math.PI;
-      p.baseX = p.x; p.baseZ = p.z; p.baseHdg = p.hdg;
-      e.baseX = e.x; e.baseZ = e.z; e.baseHdg = e.hdg;
-      p.y = e.y = FLIGHT_Y;
-      initAIState(p); initAIState(e);
+    // กระจายเรือทุกลำรอบวงกลม (หันหัวเข้าหาศูนย์กลาง) — รองรับ 2–5 ลำ
+    function placeShips(list, opts) {
+      const n = list.length;
+      const attract = !!(opts && opts.attract);
+      const r = ARENA_R * (attract ? 0.3 : (n <= 2 ? 0.36 : 0.42));
+      const startAng = -0.42;
+      for (let i = 0; i < n; i++) {
+        const s = list[i];
+        const a = startAng + (i / n) * TAU;
+        s.x = Math.cos(a) * r;
+        s.z = Math.sin(a) * r;
+        s.hdg = headingOfDir(-s.x, -s.z); // ชี้เข้าหาศูนย์กลางสนาม
+        s.baseX = s.x; s.baseZ = s.z; s.baseHdg = s.hdg;
+        s.y = FLIGHT_Y;
+      }
+    }
+
+    function resetRoster(classes) {
+      const src = Array.isArray(classes) && classes.length ? classes : ['mail', 'bulwark'];
+      const n = clamp(src.length, 2, MAX_SHIPS);
+      const list = [];
+      for (let i = 0; i < n; i++) {
+        const cls = CLASSES[src[i]] ? src[i] : (i === 0 ? 'mail' : 'bulwark');
+        list.push(createShipState(cls, i === 0 ? 'player' : 'enemy'));
+      }
+      game.ships = list;
+      placeShips(list);
+      for (const s of list) initAIState(s);
       game.projectiles.length = 0;
       game.events.length = 0;
       game.time = 0; game.roundTime = 0; game.over = false; game.winner = null; game.loser = null; game.overT = 0;
+    }
+
+    // โหมด 1v1 เดิม (ผู้เล่น + AI/ศัตรู) — ใช้ต่อในโหมดเล่นกับ AI และเป็นค่าตั้งต้น
+    function reset(playerClass, enemyClass) {
+      resetRoster([playerClass, enemyClass]);
     }
 
     /* ── event helper ─────────────────────────────────────── */
@@ -352,10 +381,15 @@
       if (s.visual && AM.setSailsOpen) AM.setSailsOpen(s.visual, false);
       emit('sinkStart', { ship: s, attacker, cause });
       if (!game.over) {
-        game.over = true; game.overT = 0;
-        game.loser = s;
-        game.winner = s === game.ships[0] ? game.ships[1] : game.ships[0];
-        emit('roundOver', { winner: game.winner, loser: s });
+        // จบรอบเมื่อเหลือเรือที่ยังบินอยู่ ≤ 1 ลำ (โหมด 2 ลำ = อีกฝ่ายชนะทันที; 5 คน = ลำสุดท้ายที่รอดชนะ)
+        let standing = null, aliveCount = 0;
+        for (const o of game.ships) { if (o.alive) { standing = o; aliveCount++; } }
+        if (aliveCount <= 1) {
+          game.over = true; game.overT = 0;
+          game.loser = s;
+          game.winner = aliveCount === 1 ? standing : null; // null = จมพร้อมกัน (เสมอ)
+          emit('roundOver', { winner: game.winner, loser: s });
+        }
       }
     }
 
@@ -729,9 +763,15 @@
           projs.splice(i, 1); continue;
         }
         if (Math.abs(p.x) > ARENA_R + 20 || Math.abs(p.z) > ARENA_R + 20) { projs.splice(i, 1); continue; }
-        const target = p.owner === game.ships[0] ? game.ships[1] : game.ships[0];
-        const verticalHit = target.alive && p.y >= target.y - 1.4 && p.y <= target.y + 4.0;
-        if (verticalHit && ellipseHit(p.x, p.z, target, 0.05)) {
+        // โดนเรือลำใดก็ได้ที่ไม่ใช่เจ้าของกระสุน (free-for-all)
+        let hitTarget = null;
+        for (const cand of game.ships) {
+          if (cand === p.owner || !cand.alive) continue;
+          if (p.y < cand.y - 1.4 || p.y > cand.y + 4.0) continue;
+          if (ellipseHit(p.x, p.z, cand, 0.05)) { hitTarget = cand; break; }
+        }
+        if (hitTarget) {
+          const target = hitTarget;
           const ammo = p.ammo;
           const hitX = p.x, hitZ = p.z;
           const wasAlive = target.alive;
@@ -761,8 +801,18 @@
       return Math.sqrt((a * df) * (a * df) + (b * ds) * (b * ds));
     }
 
+    // ชนกันแบบรายคู่ — วนทุกคู่ในสนาม (2 ลำ = คู่เดียวเหมือนเดิม / 5 ลำ = 10 คู่)
     function resolveRam() {
-      const [a, b] = game.ships;
+      const ships = game.ships;
+      for (let i = 0; i < ships.length; i++) {
+        for (let j = i + 1; j < ships.length; j++) {
+          if (!ships[i].alive || !ships[j].alive) continue;
+          resolveRamPair(ships[i], ships[j]);
+        }
+      }
+    }
+
+    function resolveRamPair(a, b) {
       if (!a.alive || !b.alive) return;
       let dx = b.x - a.x, dz = b.z - a.z;
       let d = Math.hypot(dx, dz) || 1e-4;
@@ -1076,6 +1126,35 @@
 
     /* ── main step ─────────────────────────────────────────── */
 
+    function applyHumanControl(inp, ctrl) {
+      ctrl.steer = inp ? inp.steer || 0 : 0;
+      ctrl.throttle = inp ? inp.throttle || 0 : 0;
+      ctrl.firePort = !!(inp && inp.firePort);
+      ctrl.fireStar = !!(inp && inp.fireStar);
+      ctrl.fireBow = !!(inp && inp.fireBow);
+      ctrl.boost = !!(inp && inp.boost);
+      ctrl.skill = !!(inp && inp.skill);
+      ctrl.ammo = inp && inp.ammo !== undefined && inp.ammo !== null ? inp.ammo : -1;
+      ctrl.charge = true; // มนุษย์ใช้ระบบกดยิงค้างชาร์จ (AI ไม่ใช้)
+    }
+
+    function nearestFoe(s) {
+      let best = null, bd = Infinity;
+      for (const o of game.ships) {
+        if (o === s || !o.alive) continue;
+        const dx = o.x - s.x, dz = o.z - s.z;
+        const d = dx * dx + dz * dz;
+        if (d < bd) { bd = d; best = o; }
+      }
+      return best;
+    }
+
+    /*
+      opts.frozen      = true  → แช่แข็ง (countdown) แค่ขยับตัวเรือขึ้นลง
+      opts.autoPlayer  = true  → ให้ AI คุมเรือลำที่ 0 (ใช้ในเทสต์/โหมด attract)
+      opts.netInputs   = array → โหมด multiplayer: index i (i ≥ 1) = อินพุตของผู้เล่นจริงที่คุมเรือลำที่ i
+                                 (ถ้าไม่ส่งมา เรือลำที่ i ≥ 1 จะถูกคุมโดย AI — โหมดเล่นกับ AI เดิม)
+    */
     function step(dt, playerInput, opts) {
       opts = opts || {};
       game.events.length = 0;
@@ -1089,66 +1168,61 @@
       }
       if (!game.over) game.roundTime += dt;
 
-      const [p, e] = game.ships;
+      const ships = game.ships;
       const autoPlayer = !!opts.autoPlayer;
-      const netP2 = opts.p2 || null; // โหมด multiplayer: ผู้เล่นฝั่ง B (guest) คุมเรือลำที่สองเอง
-      let cp = makeEmptyControl(), ce = makeEmptyControl();
+      const netInputs = opts.netInputs || null;
+      const ctrls = [];
 
       if (!game.over) {
-        if (p.alive) {
-          if (autoPlayer) {
-            p._auto = true;
-            p.ai.startDelay = 0;
-            updateAI(p, e, dt, cp);
-            p._auto = false;
+        for (let i = 0; i < ships.length; i++) {
+          const s = ships[i];
+          const ctrl = makeEmptyControl();
+          ctrls.push(ctrl);
+          if (!s.alive) continue;
+          if (i === 0) {
+            if (autoPlayer) {
+              s._auto = true;
+              s.ai.startDelay = 0;
+              const foe = nearestFoe(s);
+              if (foe) updateAI(s, foe, dt, ctrl);
+              s._auto = false;
+            } else {
+              applyHumanControl(playerInput, ctrl);
+            }
+          } else if (netInputs) {
+            s._mpHuman = true;
+            applyHumanControl(netInputs[i], ctrl);
           } else {
-            cp.steer = playerInput ? playerInput.steer : 0;
-            cp.throttle = playerInput ? playerInput.throttle : 0;
-            cp.firePort = !!(playerInput && playerInput.firePort);
-            cp.fireStar = !!(playerInput && playerInput.fireStar);
-            cp.fireBow = !!(playerInput && playerInput.fireBow);
-            cp.boost = !!(playerInput && playerInput.boost);
-            cp.skill = !!(playerInput && playerInput.skill);
-            cp.ammo = playerInput && playerInput.ammo !== undefined ? playerInput.ammo : -1;
-            cp.charge = true; // ผู้เล่นใช้ระบบกดยิงค้างชาร์จ (AI ไม่ใช้)
-          }
-        }
-        if (e.alive) {
-          if (netP2) {
-            e._mpHuman = true;
-            ce.steer = netP2.steer || 0;
-            ce.throttle = netP2.throttle || 0;
-            ce.firePort = !!netP2.firePort;
-            ce.fireStar = !!netP2.fireStar;
-            ce.fireBow = !!netP2.fireBow;
-            ce.boost = !!netP2.boost;
-            ce.skill = !!netP2.skill;
-            ce.ammo = netP2.ammo !== undefined && netP2.ammo !== null ? netP2.ammo : -1;
-            ce.charge = true;
-          } else {
-            e._mpHuman = false;
-            updateAI(e, p, dt, ce);
+            s._mpHuman = false;
+            const foe = nearestFoe(s);
+            if (foe) updateAI(s, foe, dt, ctrl);
           }
         }
       }
 
       // edges are consumed once
       if (playerInput) { playerInput.boost = false; playerInput.skill = false; playerInput.ammo = -1; }
-      if (netP2) { netP2.boost = false; netP2.skill = false; netP2.ammo = -1; }
+      if (netInputs) {
+        for (let i = 1; i < ships.length; i++) {
+          const inp = netInputs[i];
+          if (inp) { inp.boost = false; inp.skill = false; inp.ammo = -1; }
+        }
+      }
 
-      if (p.alive) updateFlight(p, cp, dt);
-      if (e.alive) updateFlight(e, ce, dt);
+      for (let i = 0; i < ships.length; i++) {
+        if (ships[i].alive) updateFlight(ships[i], ctrls[i] || makeEmptyControl(), dt);
+      }
 
       if (!game.over) {
         resolveRam();
         if (!game.over) updateProjectiles(dt);
       }
-      updateSinking(p, dt);
-      updateSinking(e, dt);
+      for (const s of ships) updateSinking(s, dt);
       if (game.over) game.overT += dt;
     }
 
     game.reset = reset;
+    game.resetRoster = resetRoster;
     game.step = step;
     game.attract = attract;
     game.useSkill = useSkill;
@@ -1164,7 +1238,7 @@
   }
 
   AM.Game = {
-    SHIP_SCALE, FLIGHT_Y, ARENA_R, BALLISTICS, CHARGE,
+    SHIP_SCALE, FLIGHT_Y, ARENA_R, MAX_SHIPS, BALLISTICS, CHARGE,
     AMMO, STATUS_INFO, CLASSES, CLASS_ORDER, LOOKS, LINES,
     createSimulation, headingOfDir, wrapAngle, fwdOf, stbOf, createShipState, predictShot, chargeMult
   };

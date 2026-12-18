@@ -109,6 +109,9 @@
         </div>
       </section>
 
+      <!-- แผงคู่ต่อสู้ทั้งหมด (โหมดฟรี-for-all 3–5 คน) -->
+      <section class="duel-rivals" id="duelRivals" hidden aria-label="สถานะคู่ต่อสู้"></section>
+
       <!-- แผงนักบินด้านซ้ายล่าง: Boost + Skill -->
       <section class="pilot-panel">
         <div class="pilot-top">
@@ -179,6 +182,7 @@
     <!-- ── 世界座標 UI: บับเบิลอารมณ์ + ตัวเลขลอย ────────────── -->
     <div class="world-ui" id="bubbleLayer" aria-hidden="true"></div>
     <div class="world-ui float-layer" id="floatLayer" aria-hidden="true"></div>
+    <div class="world-ui nametag-layer" id="nameTagLayer" aria-hidden="true"></div>
 
     <!-- ── ไอคอนปุ่มลัดจาง ๆ ติดเรือผู้เล่น: Q (กราบซ้าย) · E (กราบขวา) · SPACE (หัวเรือ) ── -->
     <div class="ship-hints" id="shipHints" aria-hidden="true">
@@ -238,9 +242,9 @@
     <section class="overlay menu mp-overlay" id="mpScreen" hidden aria-label="เล่นกับเพื่อนแบบ LAN หรือออนไลน์">
       <div class="menu-inner mp-inner">
         <div class="menu-head">
-          <span class="menu-kicker"><i class="kicker-stripe"></i>2 PLAYERS · P2P · ROOM CODE</span>
+          <span class="menu-kicker"><i class="kicker-stripe"></i>2–5 PLAYERS · FREE-FOR-ALL · P2P</span>
           <h2 class="menu-title">เล่นกับเพื่อน<span class="menu-title-en">SKY DUEL PVP</span></h2>
-          <p class="menu-lead">สร้างห้องแล้วบอก <b>รหัสห้อง</b> ให้เพื่อนที่เปิดเว็บนี้เหมือนกัน — อยู่ LAN เดียวกันยิ่งลื่น<br>ข้อมูลเกมวิ่งตรงระหว่างสองเครื่องผ่าน WebRTC (ไม่ผ่านเซิร์ฟเวอร์เกม) · ใช้ได้ทั้งในบ้านและต่างที่</p>
+          <p class="menu-lead">สร้างห้องแล้วบอก <b>รหัสห้อง</b> ให้เพื่อนที่เปิดเว็บนี้เหมือนกัน — <b>ห้องละได้ 2–5 คน</b> (host + เพื่อนสูงสุด 4 คน) ยิงกันแบบ Last Ship Standing!<br>อยู่ LAN เดียวกันยิ่งลื่น · ข้อมูลเกมวิ่งผ่าน WebRTC (ไม่ผ่านเซิร์ฟเวอร์เกม) · ใช้ได้ทั้งในบ้านและต่างที่</p>
         </div>
 
         <!-- หน้าแรก: สร้างห้อง / เข้าร่วม -->
@@ -251,7 +255,7 @@
             <div class="mp-home-grid">
               <div class="mp-option">
                 <h3>สร้างห้อง</h3>
-                <p>คุณเป็นเจ้าของห้อง — ระบบจะออกรหัสห้อง 4 ตัวให้ส่งให้เพื่อน</p>
+                <p>คุณเป็นเจ้าของห้อง — ระบบออกรหัสห้อง 4 ตัวให้ชวนเพื่อนได้สูงสุด 4 คน (รวมเป็น 5 คน)</p>
                 <button class="btn-primary" id="btnMpCreate" type="button"><span>สร้างห้อง</span><small>HOST</small></button>
               </div>
               <div class="mp-option">
@@ -277,31 +281,26 @@
             <div class="mp-code" id="mpCodeBig">----</div>
             <button class="btn-ghost mp-copy" id="btnMpCopy" type="button"><span>คัดลอกรหัส</span><small>COPY</small></button>
             <p class="mp-wait-status" id="mpWaitStatus">กำลังสร้างห้อง…</p>
-            <p class="mp-hint">เพื่อนในวง LAN เดียวกัน: เปิดเว็บนี้ → “เล่นกับเพื่อน” → ใส่รหัสห้องนี้ → เข้าร่วม<br>หรือแชร์ลิงก์หน้านี้ให้เพื่อนที่อยู่ต่างที่ก็เล่นด้วยกันได้</p>
+            <p class="mp-hint">เพื่อนในวง LAN เดียวกัน: เปิดเว็บนี้ → “เล่นกับเพื่อน” → ใส่รหัสห้องนี้ → เข้าร่วม<br>ชวนได้สูงสุด 4 คน (รวมคุณเป็น 5 คน) — เข้าห้องแรกแล้วยังมีคนเข้าตามมาได้อีก</p>
             <div class="mp-foot">
               <button class="btn-ghost" id="btnMpCancel" type="button"><span>ยกเลิก</span><small>ESC</small></button>
             </div>
           </div>
         </div>
 
-        <!-- lobby: ทั้งคู่เชื่อมต่อแล้ว เลือกเรือ + พร้อม -->
+        <!-- lobby: ผู้เล่นในห้อง (2–5 คน) เลือกเรือ + พร้อม -->
         <div class="mp-view" id="mpLobby" hidden>
-          <div class="mp-players">
-            <div class="mp-player mp-player--you">
-              <div class="mp-player-top"><span class="mp-ptag">YOU</span><span class="mp-ready" id="mpYouReady">ยังไม่พร้อม</span></div>
-              <strong id="mpYouNick">PILOT</strong>
-              <em id="mpYouShip">Aeropostale</em>
-            </div>
-            <span class="mp-vs">VS</span>
-            <div class="mp-player mp-player--rival">
-              <div class="mp-player-top"><span class="mp-ptag mp-ptag--rival">RIVAL</span><span class="mp-ready" id="mpOppReady">ยังไม่พร้อม</span></div>
-              <strong id="mpOppNick">—</strong>
-              <em id="mpOppShip">—</em>
-            </div>
+          <div class="mp-lobby-meta" id="mpLobbyMeta">
+            <span class="mp-roomcode-chip">รหัสห้อง <b id="mpLobbyCode">----</b></span>
+            <span class="dot">·</span>
+            <span id="mpLobbyCount">ผู้เล่น 1 / 5</span>
+            <span class="dot">·</span>
+            <span class="mp-lobby-tip">เพื่อนเข้าห้องเพิ่มได้เรื่อย ๆ ด้วยรหัสนี้ (สูงสุด 5 คน)</span>
           </div>
+          <div class="mp-players" id="mpPlayers"><!-- สร้างโดย main.js --></div>
           <div class="ship-cards mp-ship-cards" id="mpShipCards"><!-- สร้างโดย main.js --></div>
           <div class="menu-foot">
-            <div class="menu-hints"><span id="mpLobbyHint">เลือกเรือของคุณ แล้วกด “พร้อม!” — เมื่อทั้งคู่พร้อม การต่อสู้จะเริ่มทันที</span></div>
+            <div class="menu-hints"><span id="mpLobbyHint">เลือกเรือของคุณ แล้วกด “พร้อม!” — เมื่อทุกคนพร้อม การต่อสู้จะเริ่มทันที</span></div>
             <div class="menu-actions">
               <button class="btn-ghost" id="btnMpLeave" type="button"><span>ออกจากห้อง</span><small>ESC</small></button>
               <button class="btn-primary" id="btnMpReady" type="button"><span>พร้อม!</span><small>READY</small></button>
