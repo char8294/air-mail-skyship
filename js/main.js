@@ -99,7 +99,7 @@
     menu: $('menu'), shipCards: $('shipCards'), rivalPreview: $('rivalPreview'), btnStart: $('btnStart'),
     pauseScreen: $('pauseScreen'), btnQuitPause: $('btnQuitPause'),
     pauseKicker: $('pauseKicker'), pauseTitle: $('pauseTitle'), pauseDesc: $('pauseDesc'),
-    btnQuitPauseLabel: $('btnQuitPauseLabel'), btnQuitPauseSmall: $('btnQuitPauseSmall'),
+    btnQuitPauseLabel: $('btnQuitPauseLabel'), btnQuitPauseSmall: $('btnQuitPauseSmall'), btnResumePause: $('btnResumePause'),
     resultScreen: $('resultScreen'), resultKicker: $('resultKicker'), resultTitle: $('resultTitle'), resultSub: $('resultSub'),
     resultStats: $('resultStats'), btnRematch: $('btnRematch'), btnChangeShip: $('btnChangeShip'), curtain: $('curtain'),
     shipHints: $('shipHints'), shPort: $('shPort'), shStar: $('shStar'), shBow: $('shBow'),
@@ -111,7 +111,12 @@
     mpCodeBig: $('mpCodeBig'), btnMpCopy: $('btnMpCopy'), mpWaitStatus: $('mpWaitStatus'), btnMpCancel: $('btnMpCancel'),
     mpShipCards: $('mpShipCards'), mpPlayers: $('mpPlayers'), mpLobbyCode: $('mpLobbyCode'), mpLobbyCount: $('mpLobbyCount'),
     mpLobbyHint: $('mpLobbyHint'), btnMpLeave: $('btnMpLeave'), btnMpReady: $('btnMpReady'),
-    duelRivals: $('duelRivals'), nameTagLayer: $('nameTagLayer')
+    duelRivals: $('duelRivals'), nameTagLayer: $('nameTagLayer'),
+    // touch UI
+    btnPause: $('btnPause'), mobileControls: $('mobileControls'), mStick: $('mStick'), mStickKnob: $('mStickKnob'),
+    mAmmoRow: $('mAmmoRow'), mBoost: $('mBoost'), mBoostFill: $('mBoostFill'), mBoostPct: $('mBoostPct'),
+    mSkill: $('mSkill'), mSkillRing: $('mSkillRing'), mSkillGlyph: $('mSkillGlyph'),
+    mFirePort: $('mFirePort'), mFireStar: $('mFireStar'), mFireBow: $('mFireBow')
   };
   const gunUI = {
     port: { box: dom.gunPort, fill: dom.gunPortFill, state: dom.gunPort.querySelector('.gun-head em') },
@@ -264,6 +269,28 @@
   // input
   const keys = { left: false, right: false, up: false, down: false, q: false, e: false, space: false };
   const pending = { boost: false, skill: false, ammo: -1 };
+
+  // ── Touch UI (มือถือ/แท็บเล็ต): ตรวจว่าอุปกรณ์ใช้การแตะเป็นหลักไหม ──
+  function detectTouchUI() {
+    try {
+      if (window.matchMedia) {
+        if (window.matchMedia('(pointer: coarse)').matches) return true;
+        if (window.matchMedia('(pointer: fine)').matches) return false;
+      }
+      return ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+    } catch (e) { return false; }
+  }
+  const touchUI = detectTouchUI();
+  // สถานะจอยเสมือน (steer: -1..1 ซ้าย/ขวา, throttle: -1..1 ถอย/เร่ง)
+  const touchInput = { active: false, id: null, cx: 0, cy: 0, steer: 0, throttle: 0 };
+  function resetTouchInputs() {
+    touchInput.active = false; touchInput.id = null; touchInput.steer = 0; touchInput.throttle = 0;
+    if (dom.mStick) dom.mStick.classList.remove('is-active');
+    if (dom.mStickKnob) dom.mStickKnob.style.transform = 'translate3d(0px,0px,0)';
+    for (const id of ['mFirePort', 'mFireStar', 'mFireBow', 'mBoost', 'mSkill']) {
+      if (dom[id]) dom[id].classList.remove('is-down');
+    }
+  }
 
   // ── Multiplayer (PeerJS/WebRTC, host-authoritative, 2–5 players) ──────
   const MP_SNAP_HZ = 30;
@@ -568,6 +595,7 @@
     cam.shake = 0; hitstop = 0; slowmoT = 0;
     dom.countdown.classList.remove('is-visible');
     for (const nt of nameTags) { if (nt && nt.el) { nt.el.classList.remove('is-visible'); nt.lastText = ''; } }
+    resetTouchInputs();
   }
 
   function configureHudForMatch() {
@@ -644,7 +672,7 @@
   function resetPauseCopy() {
     dom.pauseKicker.textContent = 'PAUSED';
     dom.pauseTitle.textContent = 'พักการต่อสู้';
-    dom.pauseDesc.innerHTML = 'กด <kbd>P</kbd> หรือ <kbd>ESC</kbd> เพื่อเล่นต่อ';
+    dom.pauseDesc.innerHTML = touchUI ? 'แตะ “เล่นต่อ” เพื่อกลับเข้าดวล' : 'กด <kbd>P</kbd> หรือ <kbd>ESC</kbd> เพื่อเล่นต่อ';
     dom.btnQuitPauseLabel.textContent = 'กลับเมนูหลัก';
     dom.btnQuitPauseSmall.textContent = 'ออกจากรอบ';
   }
@@ -688,7 +716,11 @@
   function showCountdownNumber(n) {
     if (n > 0) {
       dom.countdownText.textContent = String(n);
-      dom.countdownSub.textContent = n === 3 ? 'กดยิงค้างเพื่อชาร์จ · ปล่อยตอนแสง PING! = PERFECT' : n === 2 ? 'A / D เลี้ยว · Q ยิงกราบซ้าย · E ยิงกราบขวา' : 'Shift = Boost หลบหรือกลับลำ';
+      dom.countdownSub.textContent = n === 3
+        ? (touchUI ? 'กดปุ่มยิงค้างเพื่อชาร์จ · ปล่อยตอนขึ้น PING! = PERFECT' : 'กดยิงค้างเพื่อชาร์จ · ปล่อยตอนแสง PING! = PERFECT')
+        : n === 2
+          ? (touchUI ? 'จอยซ้ายบังคับเรือ · ปุ่มยิงอยู่ขวา · กระสุนอยู่กลาง' : 'A / D เลี้ยว · Q ยิงกราบซ้าย · E ยิงกราบขวา')
+          : (touchUI ? 'ปุ่ม BOOST = หลบ/กลับลำ · ปุ่มสกิลข้าง ๆ กัน' : 'Shift = Boost หลบหรือกลับลำ');
       dom.countdown.classList.add('is-visible');
       dom.countdownText.classList.remove('is-pop');
       void dom.countdownText.offsetWidth;
@@ -1571,9 +1603,12 @@
   /* ── Input ──────────────────────────────────────────────── */
 
   function buildPlayerInput() {
+    // คีย์บอร์ด + จอยสัมผัสรวมกัน (จอยให้ค่า analog เต็มช่วง -1..1)
+    const kSteer = (keys.left ? 1 : 0) - (keys.right ? 1 : 0);
+    const kThr = (keys.up ? 1 : 0) - (keys.down ? 1 : 0);
     const inp = {
-      steer: (keys.left ? 1 : 0) - (keys.right ? 1 : 0),
-      throttle: (keys.up ? 1 : 0) - (keys.down ? 1 : 0),
+      steer: clamp(kSteer + (touchInput.active ? touchInput.steer : 0), -1, 1),
+      throttle: clamp(kThr + (touchInput.active ? touchInput.throttle : 0), -1, 1),
       firePort: keys.q, fireStar: keys.e, fireBow: keys.space,
       boost: pending.boost, skill: pending.skill, ammo: pending.ammo
     };
@@ -1726,7 +1761,16 @@
       if (mp.inMatch) { mpForfeitToLobby(); return; }
       goToMenu();
     });
+    if (dom.btnResumePause) dom.btnResumePause.addEventListener('click', () => {
+      if (mp.confirmOpen) { hideMpLeaveConfirm(); return; }
+      if (phase === 'paused') resumeGame();
+    });
     dom.btnMute.addEventListener('click', () => { AM.Audio.unlock(); toggleMute(); });
+    if (dom.btnPause) dom.btnPause.addEventListener('click', () => {
+      AM.Audio.unlock();
+      if (mp.inMatch) { if (phase === 'fight' || phase === 'countdown' || phase === 'roundOver') pauseGame(); return; }
+      if (phase === 'fight' || phase === 'countdown') pauseGame();
+    });
     dom.skillBtn.addEventListener('click', () => { if (phase === 'fight') pending.skill = true; });
     dom.ammoRow.addEventListener('click', (e) => {
       const btn = e.target.closest('.ammo-btn');
@@ -1775,6 +1819,121 @@
         navigator.clipboard.writeText(code).then(done, () => {});
       }
     } catch (e) { /* clipboard อาจไม่พร้อมบน http — รหัสโชว์ใหญ่ให้อยู่แล้ว */ }
+  }
+
+  /* ── Touch controls: จอยเสมือน (ซ้าย) + ปุ่ม Boost/สกิล/ยิง 3 ปุ่ม (ขวา) + แถบกระสุน ──
+     ปุ่มยิงและจอยเขียนค่าลงตัวแปรเดียวกับคีย์บอร์ด (keys / pending / touchInput)
+     เพื่อให้ทั้งโหมด AI และ multiplayer (host/guest) ใช้ตรรกะเดิมได้ทันที */
+  function bindTouchControls() {
+    if (!dom.mobileControls) return;
+    dom.mobileControls.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // แถบเลือกชนิดกระสุน
+    const ammoLabels = { standard: 'เหล็ก', incendiary: 'เพลิง', tar: 'ทาร์', marker: 'เป้า' };
+    dom.mAmmoRow.innerHTML = G.AMMO.map((a, i) =>
+      '<button type="button" class="m-ammo-btn" data-ammo="' + i + '" style="--c:' + a.color + '" aria-label="' + a.name + '">' +
+        '<i class="m-ammo-dot"></i><span>' + (ammoLabels[a.id] || a.name) + '</span></button>'
+    ).join('');
+    dom.mAmmoRow.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const btn = e.target.closest('.m-ammo-btn');
+      if (!btn) return;
+      AM.Audio.unlock();
+      const idx = parseInt(btn.getAttribute('data-ammo'), 10);
+      if (phase === 'fight' && idx >= 0) pending.ammo = idx;
+    });
+
+    // ปุ่มยิง 3 ปุ่ม: กดค้าง = ชาร์จ (keys นั้นเป็น true), ปล่อย = ยิง
+    const fireMap = [['mFirePort', 'q'], ['mFireStar', 'e'], ['mFireBow', 'space']];
+    for (let i = 0; i < fireMap.length; i++) {
+      const el = dom[fireMap[i][0]], k = fireMap[i][1];
+      if (!el) continue;
+      let held = false;
+      const down = (e) => {
+        if (phase !== 'fight' && phase !== 'countdown') return;
+        e.preventDefault();
+        AM.Audio.unlock();
+        try { el.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+        held = true;
+        keys[k] = true;
+        el.classList.add('is-down');
+      };
+      const up = () => {
+        if (!held) return;
+        held = false;
+        keys[k] = false;
+        el.classList.remove('is-down');
+      };
+      el.addEventListener('pointerdown', down);
+      el.addEventListener('pointerup', up);
+      el.addEventListener('pointercancel', up);
+      el.addEventListener('lostpointercapture', up);
+    }
+
+    // Boost / สกิล: แตะครั้งเดียว
+    const tapBtn = (el, fn) => {
+      if (!el) return;
+      el.addEventListener('pointerdown', (e) => {
+        if (phase !== 'fight') return;
+        e.preventDefault();
+        AM.Audio.unlock();
+        el.classList.add('is-down');
+        fn();
+      });
+      const up = () => el.classList.remove('is-down');
+      el.addEventListener('pointerup', up);
+      el.addEventListener('pointercancel', up);
+      el.addEventListener('pointerleave', up);
+    };
+    tapBtn(dom.mBoost, () => { pending.boost = true; });
+    tapBtn(dom.mSkill, () => { pending.skill = true; });
+
+    // จอยเสมือน: ลากซ้าย/ขวา = เลี้ยว, ลากขึ้น/ลง = เร่ง/ผ่อน (analog)
+    const stick = dom.mStick, knob = dom.mStickKnob;
+    if (!stick || !knob) return;
+    const setKnob = (dx, dy) => { knob.style.transform = 'translate3d(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px,0)'; };
+    const resetStick = () => {
+      touchInput.active = false; touchInput.id = null; touchInput.steer = 0; touchInput.throttle = 0;
+      setKnob(0, 0); stick.classList.remove('is-active');
+    };
+    const moveStick = (e) => {
+      const rect = stick.getBoundingClientRect();
+      const r = Math.min(rect.width, rect.height) * 0.34;
+      let dx = e.clientX - touchInput.cx, dy = e.clientY - touchInput.cy;
+      const len = Math.hypot(dx, dy);
+      if (len > r) { dx = dx / len * r; dy = dy / len * r; }
+      setKnob(dx, dy);
+      const nx = dx / r, ny = dy / r;
+      const dead = 0.14;
+      touchInput.steer = Math.abs(nx) < dead ? 0 : clamp(nx, -1, 1);
+      touchInput.throttle = Math.abs(ny) < dead ? 0 : clamp(-ny, -1, 1);
+    };
+    stick.addEventListener('pointerdown', (e) => {
+      if (phase !== 'fight' && phase !== 'countdown') return;
+      e.preventDefault();
+      AM.Audio.unlock();
+      if (touchInput.active) return;
+      const rect = stick.getBoundingClientRect();
+      touchInput.active = true; touchInput.id = e.pointerId;
+      touchInput.cx = rect.left + rect.width / 2; touchInput.cy = rect.top + rect.height / 2;
+      try { stick.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      stick.classList.add('is-active');
+      moveStick(e);
+    });
+    stick.addEventListener('pointermove', (e) => {
+      if (!touchInput.active || e.pointerId !== touchInput.id) return;
+      e.preventDefault();
+      moveStick(e);
+    });
+    const stickUp = (e) => { if (touchInput.active && e.pointerId === touchInput.id) resetStick(); };
+    stick.addEventListener('pointerup', stickUp);
+    stick.addEventListener('pointercancel', stickUp);
+    stick.addEventListener('lostpointercapture', stickUp);
+
+    window.addEventListener('blur', () => {
+      resetStick();
+      for (let i = 0; i < fireMap.length; i++) { const el = dom[fireMap[i][0]]; if (el) el.classList.remove('is-down'); }
+    });
   }
 
   /* ── Particles: smoke / fire puffs ──────────────────────── */
@@ -1949,7 +2108,10 @@
       if (cls !== nt.lastCls) { nt.lastCls = cls; nt.el.className = cls; }
       const anchor = M.point(mat, [0.4, 21.6, 0]);
       const p = projectWorld(anchor[0], anchor[1], anchor[2]);
-      if (!p) { if (nt.shown) { nt.shown = false; nt.el.style.display = 'none'; } continue; }
+      // ป้ายชื่ออยู่ชั้นล่างกว่า HUD (z-index ต่ำกว่า .hud) — ถ้าเลื่อนไปอยู่ใต้แถบ HP/RIVALS จะถูกแผง HUD บังเองอย่างเรียบร้อย
+      // จอแนวนอนเตี้ย (มือถือ): ซ่อนป้ายที่เลยขึ้นไปแถบปุ่มด้านบนสุด (brand / พัก / เสียง) เพื่อไม่ให้ทับปุ่ม
+      const topGuard = (touchUI && state.height <= 540) ? 74 : -30;
+      if (!p || p.y < topGuard || p.x < -140 || p.x > state.width + 140) { if (nt.shown) { nt.shown = false; nt.el.style.display = 'none'; } continue; }
       nt.el.style.transform = 'translate3d(' + p.x.toFixed(1) + 'px,' + p.y.toFixed(1) + 'px,0) translate(-50%,-100%)';
       nt.el.style.opacity = s.alive ? '1' : '0.4';
       nt.el.style.setProperty('--accent', CLASS_ACCENT[s.classId] || '#f49455');
@@ -3131,14 +3293,77 @@
       prevAmmoActive = p.ammo;
       const btns = dom.ammoRow.querySelectorAll('.ammo-btn');
       btns.forEach((b, i) => b.classList.toggle('is-active', i === p.ammo));
+      if (dom.mAmmoRow) dom.mAmmoRow.querySelectorAll('.m-ammo-btn').forEach((b, i) => b.classList.toggle('is-active', i === p.ammo));
     }
     dom.ammoRow.classList.toggle('is-locked', p.ammoSwitchCd > 0);
+    if (dom.mAmmoRow) dom.mAmmoRow.classList.toggle('is-locked', p.ammoSwitchCd > 0);
 
     // app FX classes
     app.classList.toggle('is-boosting', !!p.boosting && phase === 'fight');
     app.classList.toggle('is-low-hp', phase === 'fight' && p.alive && p.hp / p.maxHp < 0.3);
     playerHitFlash = Math.max(0, playerHitFlash - dt * 3.2);
     dom.fxHit.style.opacity = playerHitFlash > 0.01 ? playerHitFlash.toFixed(2) : '0';
+
+    if (touchUI) updateMobileHud(p, pd);
+  }
+
+  // อัปเดตสถานะบนปุ่มสัมผัส (リングชาร์จ/รีโหลด, พลัง Boost, คูลดาวน์สกิล) ให้ตรงกับ HUD เดิม
+  function updateMobileHud(p, pd) {
+    const gunDefs = [
+      ['port', dom.mFirePort, p.guns.port, pd.reloadSide * pd.reloadMul],
+      ['star', dom.mFireStar, p.guns.star, pd.reloadSide * pd.reloadMul],
+      ['bow', dom.mFireBow, p.guns.bow, pd.reloadBow * pd.reloadMul]
+    ];
+    for (let i = 0; i < gunDefs.length; i++) {
+      const el = gunDefs[i][1], rem = gunDefs[i][2], maxReload = gunDefs[i][3];
+      if (!el) continue;
+      const key = gunDefs[i][0];
+      const ch = p.charge && p.charge[key];
+      const charging = phase === 'fight' && !!(ch && ch.active);
+      const params = G.CHARGE[key === 'bow' ? 'bow' : 'side'];
+      const ready = rem <= 0.0001;
+      const inPerfect = charging && ch.t >= params.perfectStart && ch.t <= params.perfectEnd;
+      let frac = ready ? 1 : clamp(1 - rem / Math.max(0.12, maxReload), 0, 1);
+      if (charging) frac = clamp(ch.t / params.full, 0.02, 1);
+      el.style.setProperty('--chg', frac.toFixed(3));
+      const reloading = !ready && !charging;
+      if (el._reloading !== reloading) { el._reloading = reloading; el.classList.toggle('is-reloading', reloading); }
+      if (el._charging !== charging) { el._charging = charging; el.classList.toggle('is-charging', charging); }
+      if (el._perfect !== inPerfect) { el._perfect = inPerfect; el.classList.toggle('is-perfect', inPerfect); }
+      const txt = charging ? (inPerfect ? 'PING!' : 'ชาร์จ') : (ready ? '' : rem.toFixed(1));
+      if (el._st !== txt) {
+        el._st = txt;
+        const stEl = el.querySelector('.m-fire-st');
+        if (stEl) stEl.textContent = txt;
+      }
+    }
+    // Boost
+    const be = dom.mBoost;
+    if (be) {
+      const pct = clamp(p.boostEnergy, 0, 100);
+      const ready = p.boostEnergy >= 40 && p.boostCd <= 0 && p.boostTimer <= 0;
+      const empty = p.boostEnergy < 40 && !p.boosting;
+      dom.mBoostFill.style.height = pct.toFixed(1) + '%';
+      if (be._empty !== empty) { be._empty = empty; be.classList.toggle('is-empty', empty); }
+      if (be._act !== !!p.boosting) { be._act = !!p.boosting; be.classList.toggle('is-active', !!p.boosting); }
+      if (be._rdy !== ready) { be._rdy = ready; be.classList.toggle('is-ready', ready); }
+      const ptxt = Math.round(pct) + '%';
+      if (dom.mBoostPct && dom.mBoostPct.textContent !== ptxt) dom.mBoostPct.textContent = ptxt;
+    }
+    // Skill
+    const sk = dom.mSkill;
+    if (sk) {
+      const active = p.buff.time > 0;
+      const cdFrac = active ? 0 : clamp(p.skillCd / pd.skillCd, 0, 1);
+      sk.style.setProperty('--cd', cdFrac.toFixed(3));
+      const cooling = !active && p.skillCd > 0;
+      const ready = !active && p.skillCd <= 0;
+      if (sk._act !== active) { sk._act = active; sk.classList.toggle('is-active', active); }
+      if (sk._cool !== cooling) { sk._cool = cooling; sk.classList.toggle('is-cooling', cooling); }
+      if (sk._rdy !== ready) { sk._rdy = ready; sk.classList.toggle('is-ready', ready); }
+      const glyph = active ? '★' : 'F';
+      if (dom.mSkillGlyph && dom.mSkillGlyph.textContent !== glyph) dom.mSkillGlyph.textContent = glyph;
+    }
   }
 
   /* ── Ship key hints: ป้ายติดเรือ บอกปืน/กระสุน/ปุ่ม/ฝั่งซ้ายขวา ── */
@@ -3847,6 +4072,11 @@
       nameTags[i] = makeNameTagEl();
     }
 
+    // โหมด UI สัมผัส (มือถือ/แท็บเล็ต): แสดงจอย + ปุ่มยิงบนจอ และซ่อนแผงคีย์บอร์ด
+    app.classList.toggle('is-touch', touchUI);
+    if (dom.mAmmoRow) dom.mAmmoRow.querySelectorAll('.m-ammo-btn').forEach((b, i) => b.classList.toggle('is-active', i === 0));
+    bindTouchControls();
+
     attachShipVisuals();
     renderMenuCards();
     renderAmmoRow();
@@ -3875,7 +4105,8 @@
       get aimPreviews() { return aimPreviews; },
       get aimUI() { return aimUI; },
       get perfectPulse() { return perfectWindowPulse(state.t); },
-      cam, state, keys, pending, mp,
+      cam, state, keys, pending, mp, touchInput,
+      get touchUI() { return touchUI; },
       selectClass, startMatch, goToMenu, pauseGame, resumeGame,
       openMpScreen, mpCreateRoom, mpJoinRoom, mpSetClass, mpToggleReady, mpResultRematch, mpReturnToLobby,
       mpEnterLobby, mpHostBeginMatch, mpForfeitToLobby,

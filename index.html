@@ -68,8 +68,11 @@
       </div>
     </header>
 
-    <!-- ── 頂部小工具（เสียง） ─────────────────────────────── -->
+    <!-- ── 頂部小工具（เสียง / พักเกมบนจอสัมผัส） ─────────────── -->
     <div class="top-tools">
+      <button class="icon-btn btn-pause-touch" id="btnPause" type="button" title="พัก / ยอมแพ้" aria-label="พักเกมหรือออกจากห้อง">
+        <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="6" y="4.5" width="4" height="15" rx="1.2" fill="currentColor"></rect><rect x="14" y="4.5" width="4" height="15" rx="1.2" fill="currentColor"></rect></svg>
+      </button>
       <button class="icon-btn" id="btnMute" type="button" title="เปิด/ปิดเสียง (M)" aria-label="เปิดหรือปิดเสียง">♪</button>
     </div>
 
@@ -177,6 +180,60 @@
         </div>
         <div class="hints-foot">กด Q / E / Space ค้าง = ชาร์จกระสุน<br>ปล่อยตอนแสง <b>PING!</b> = PERFECT<br>คลิกซ้ายค้างแล้วลาก = หมุนกล้อง · ล้อเมาส์ = ซูม</div>
       </aside>
+
+      <!-- ── ปุ่มควบคุมบนจอสัมผัส (แสดงเฉพาะอุปกรณ์ที่แตะหน้าจอ) ── -->
+      <div class="mobile-controls" id="mobileControls" aria-hidden="true">
+        <!-- ซ้าย: จอยบังคับเลี้ยว (ซ้าย/ขวา) + คันเร่ง (ขึ้น/ลง) -->
+        <div class="m-stick" id="mStick" aria-label="จอยบังคับเรือ: ลากซ้ายขวาเพื่อเลี้ยว ลากขึ้นเพื่อเร่ง">
+          <span class="m-stick-ring"></span>
+          <span class="m-stick-knob" id="mStickKnob">
+            <i class="m-stick-arrow m-stick-arrow--up">▲</i>
+            <i class="m-stick-arrow m-stick-arrow--down">▼</i>
+            <i class="m-stick-arrow m-stick-arrow--left">◀</i>
+            <i class="m-stick-arrow m-stick-arrow--right">▶</i>
+          </span>
+          <span class="m-stick-cap">บังคับเรือ</span>
+        </div>
+
+        <!-- กลาง: ชนิดกระสุน 4 แบบ -->
+        <div class="m-ammo" id="mAmmoRow" aria-label="ชนิดกระสุน"></div>
+
+        <!-- ขวา: Boost / สกิล / ปุ่มยิง 3 ปุ่ม (กดค้าง = ชาร์จ, ปล่อย = ยิง) -->
+        <div class="m-actions">
+          <div class="m-util">
+            <button type="button" class="m-boost" id="mBoost" aria-label="Boost: แตะเพื่อเร่งหลบหรือกลับลำ">
+              <span class="m-boost-fill" id="mBoostFill"></span>
+              <span class="m-boost-txt">BOOST</span>
+              <small id="mBoostPct">100%</small>
+            </button>
+            <button type="button" class="m-skill" id="mSkill" aria-label="ใช้สกิลพิเศษประจำเรือ">
+              <span class="m-skill-ring" id="mSkillRing"></span>
+              <span class="m-skill-glyph" id="mSkillGlyph">F</span>
+              <small class="m-skill-cap">สกิล</small>
+            </button>
+          </div>
+          <div class="m-fire-cluster">
+            <button type="button" class="m-fire m-fire--bow" id="mFireBow" data-gun="bow" aria-label="ยิงปืนหัวเรือ กดค้างเพื่อชาร์จ">
+              <span class="m-fire-ring"></span>
+              <span class="m-fire-ico">▲</span>
+              <span class="m-fire-name">หัวเรือ</span>
+              <span class="m-fire-st"></span>
+            </button>
+            <button type="button" class="m-fire m-fire--port" id="mFirePort" data-gun="port" aria-label="ยิงปืนกราบซ้าย กดค้างเพื่อชาร์จ">
+              <span class="m-fire-ring"></span>
+              <span class="m-fire-ico">◀</span>
+              <span class="m-fire-name">กราบซ้าย</span>
+              <span class="m-fire-st"></span>
+            </button>
+            <button type="button" class="m-fire m-fire--star" id="mFireStar" data-gun="star" aria-label="ยิงปืนกราบขวา กดค้างเพื่อชาร์จ">
+              <span class="m-fire-ring"></span>
+              <span class="m-fire-ico">▶</span>
+              <span class="m-fire-name">กราบขวา</span>
+              <span class="m-fire-st"></span>
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- ── 世界座標 UI: บับเบิลอารมณ์ + ตัวเลขลอย ────────────── -->
@@ -219,15 +276,21 @@
         <div class="menu-head">
           <span class="menu-kicker"><i class="kicker-stripe"></i>1 VS 1 · CLOUD-SEA DEATHMATCH</span>
           <h2 class="menu-title">เลือกเรือรบ<span class="menu-title-en">SKY DUEL</span></h2>
-          <p class="menu-lead">บังคับด้วยคีย์บอร์ด · ยิงปืนใหญ่สองกราบ · พุ่งชนด้วยหัวเรือ · หลบด้วย Boost<br>คู่ต่อสู้จะสุ่มมาจากอีกสองลำที่เหลือ — ต่างกันที่สไตล์ สกิล และภูมิคุ้มกันสถานะ</p>
+          <p class="menu-lead"><span class="hint-kb">บังคับด้วยคีย์บอร์ด · </span><span class="hint-touch">บังคับด้วยจอยบนจอ + ปุ่มยิง · </span>ยิงปืนใหญ่สองกราบ · พุ่งชนด้วยหัวเรือ · หลบด้วย Boost <br>คู่ต่อสู้จะสุ่มมาจากอีกสองลำที่เหลือ — ต่างกันที่สไตล์ สกิล และภูมิคุ้มกันสถานะ</p>
         </div>
         <div class="ship-cards" id="shipCards"><!-- สร้างโดย main.js --></div>
         <div class="menu-foot">
           <div class="menu-hints">
-            <kbd>←</kbd><kbd>→</kbd> หรือ <kbd>1</kbd>–<kbd>3</kbd> เลือกเรือ
-            <span class="dot">·</span>
-            <kbd>Enter</kbd> เริ่มการต่อสู้
-            <span class="dot">·</span>
+            <span class="hint-kb">
+              <kbd>←</kbd><kbd>→</kbd> หรือ <kbd>1</kbd>–<kbd>3</kbd> เลือกเรือ
+              <span class="dot">·</span>
+              <kbd>Enter</kbd> เริ่มการต่อสู้
+              <span class="dot">·</span>
+            </span>
+            <span class="hint-touch">
+              แตะการ์ดเพื่อเลือกเรือ แล้วกด “เริ่มการต่อสู้”
+              <span class="dot">·</span>
+            </span>
             <span id="rivalPreview">คู่แข่ง: —</span>
           </div>
           <div class="menu-actions">
@@ -316,7 +379,10 @@
         <span class="mini-kicker" id="pauseKicker">PAUSED</span>
         <h2 id="pauseTitle">พักการต่อสู้</h2>
         <p id="pauseDesc">กด <kbd>P</kbd> หรือ <kbd>ESC</kbd> เพื่อเล่นต่อ</p>
-        <button class="btn-ghost" id="btnQuitPause" type="button"><span id="btnQuitPauseLabel">กลับเมนูหลัก</span><small id="btnQuitPauseSmall">ออกจากรอบ</small></button>
+        <div class="pause-actions">
+          <button class="btn-primary" id="btnResumePause" type="button"><span>เล่นต่อ</span><small>RESUME</small></button>
+          <button class="btn-ghost" id="btnQuitPause" type="button"><span id="btnQuitPauseLabel">กลับเมนูหลัก</span><small id="btnQuitPauseSmall">ออกจากรอบ</small></button>
+        </div>
       </div>
     </section>
 
