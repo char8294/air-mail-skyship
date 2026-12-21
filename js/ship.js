@@ -1079,9 +1079,20 @@
   function createShip(gl, opts) {
     opts = opts || {};
     const look = opts.look || {};
-    // The Black Pearl is a hand-sculpted, dedicated code-built model (js/blackpearl.js).
+    // Going Merry and Black Pearl are dedicated, hand-sculpted code-built models.
+    if (look.model === 'merry' && typeof AM.createMerryShip === 'function') {
+      return AM.createMerryShip(gl, opts);
+    }
     if (look.model === 'pearl' && typeof AM.createPearlShip === 'function') {
       return AM.createPearlShip(gl, opts);
+    }
+    // The Flying Dutchman is sculpted in Sculta-Pipe and loaded from the embedded GLB.
+    if (look.model === 'dutchman' && typeof AM.createDutchmanShip === 'function') {
+      return AM.createDutchmanShip(gl, opts);
+    }
+    // Flying Dutchman SpongeBob: short, chubby cartoon ghost galleon built 100% in code (js/dutchie.js).
+    if (look.model === 'dutchie' && typeof AM.createDutchieShip === 'function') {
+      return AM.createDutchieShip(gl, opts);
     }
     const sailPal = resolvePalette(look.sail, SAIL_COL);
     const flagPal = resolvePalette(look.flags, SAIL_COL);

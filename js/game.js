@@ -68,7 +68,7 @@
     mark: { name: 'MARKED', th: 'ถูกหมายเป้า', color: '#58d8ff' }
   };
 
-  /* ── เรือ 4 ลำ ──────────────────────────────────────────── */
+  /* ── เรือ 3 ลำ ──────────────────────────────────────────── */
 
   const CLASSES = {
     mail: {
@@ -86,35 +86,20 @@
       skillCd: 13.0, skillDur: 5.0,
       bars: { hp: 3, speed: 4, guns: 3, ram: 2, turn: 5 }
     },
-    bulwark: {
-      id: 'bulwark', name: 'Bulwark', th: 'เรือประจัญบาน', en: 'IRON RAM', glyph: '⛨',
-      tag: 'ถึก · ชนแรง · เกราะหนา',
-      hp: 200, maxSpeed: 3.85, accel: 2.0, turnAccel: 3.7, turnDamp: 2.6, maxTurn: 1.32,
-      broadsideDmg: 8.5, bowDmg: 3.0,
-      reloadSide: 2.95, reloadBow: 1.0, reloadMul: 1.0,
-      cannonMul: 0.96, bowMul: 0.95, ramMul: 1.3,
-      immunity: 'slow',
-      passiveText: 'HP สูง · ชนหัวเรือแรง +30% · กันสถานะ Slow',
-      skillId: 'ram', skillName: 'CLOUDBREAKER', skillTh: 'ทะลวงเมฆา',
+    merry: {
+      id: 'merry', name: 'Going Merry', th: 'เรือโจรสลัดหมวกฟาง', en: 'JOYFUL CARAVEL', glyph: '♈',
+      tag: 'สดใส · ชนหัวเรือแรง · กันเพลิง',
+      hp: 196, maxSpeed: 3.95, accel: 2.05, turnAccel: 3.9, turnDamp: 2.6, maxTurn: 1.36,
+      broadsideDmg: 8.5, bowDmg: 3.1,
+      reloadSide: 2.9, reloadBow: 0.98, reloadMul: 1.0,
+      cannonMul: 0.98, bowMul: 1.0, ramMul: 1.28,
+      immunity: 'burn',
+      passiveText: 'HP 196 · ชนหัวเรือแรง +28% · กันสถานะ Burn',
+      skillId: 'ram', skillName: 'MERRY RAM', skillTh: 'แกะพุ่งชน',
       skillDesc: '4 วิ: ดาเมจชน ×1.6 · รับดาเมจลด 25% · ล้างและกันทุกสถานะ +Boost 35',
       skillShort: 'ชนแรง ×1.6 · กันดาเมจ 25% · ล้างสถานะ',
       skillCd: 16.0, skillDur: 4.0,
-      bars: { hp: 5, speed: 2, guns: 3, ram: 5, turn: 2 }
-    },
-    tempest: {
-      id: 'tempest', name: 'Tempest', th: 'เรือปืนใหญ่', en: 'FLAME BATTERY', glyph: '✦',
-      tag: 'ปืนใหญ่แรง · ระดมยิงสองกราบ',
-      hp: 138, maxSpeed: 4.3, accel: 2.3, turnAccel: 4.5, turnDamp: 2.7, maxTurn: 1.50,
-      broadsideDmg: 8.5, bowDmg: 3.2,
-      reloadSide: 2.8, reloadBow: 0.95, reloadMul: 1.0,
-      cannonMul: 1.12, bowMul: 0.95, ramMul: 0.95,
-      immunity: 'burn',
-      passiveText: 'ดาเมจปืนใหญ่ +12% · กันสถานะ Burn · HP ต่ำกว่า',
-      skillId: 'inferno', skillName: 'INFERNO BROADSIDE', skillTh: 'ระดมยิงเพลิง',
-      skillDesc: '5 วิ: ยิงปืนใหญ่สองกราบพร้อมกัน · กระสุนทุกนัดเป็นเพลิง · reload เร็วขึ้น ~1.6 เท่า',
-      skillShort: 'ยิง 2 กราบพร้อมกัน · กระสุนเพลิง',
-      skillCd: 15.0, skillDur: 5.0,
-      bars: { hp: 2, speed: 4, guns: 5, ram: 2, turn: 3 }
+      bars: { hp: 5, speed: 3, guns: 2, ram: 5, turn: 3 }
     },
     pearl: {
       id: 'pearl', name: 'Black Pearl', th: 'เรือโจรสลัดต้องคำสาป', en: 'CURSED GALLEON', glyph: '☠',
@@ -130,9 +115,39 @@
       skillShort: 'คำสาป Slow + Mark · reload เร็วขึ้น',
       skillCd: 15.0, skillDur: 5.0,
       bars: { hp: 3, speed: 4, guns: 4, ram: 3, turn: 4 }
+    },
+    dutchman: {
+      id: 'dutchman', name: 'Flying Dutchman', th: 'เรือผีสิงแห่งท้องทะเล', en: 'SPECTRAL DREADNOUGHT', glyph: '♆',
+      tag: 'เรือผีสิง · ราตรีผีสิง · คำสาปอกาธา',
+      hp: 190, maxSpeed: 4.0, accel: 2.15, turnAccel: 4.2, turnDamp: 2.65, maxTurn: 1.42,
+      broadsideDmg: 8.95, bowDmg: 3.45,
+      reloadSide: 2.82, reloadBow: 0.95, reloadMul: 0.95,
+      cannonMul: 1.04, bowMul: 1.0, ramMul: 1.06,
+      immunity: 'burn',
+      passiveText: 'HP 190 · ปืนใหญ่ +4% · กันสถานะ Burn · อยู่ในสนาม → ท้องฟ้าเป็นราตรีผีสิง',
+      skillId: 'maelstrom', skillName: 'ABYSSAL TIDE', skillTh: 'วังวนนรก',
+      skillDesc: '5.5 วิ: reload เร็วขึ้น ~1.6 เท่า · ปืนใหญ่ +20% · กระสุนทุกนัดติด Slow 2.4 วิ และ Burn 2.4 วิ',
+      skillShort: 'คำสาป Slow + Burn · reload เร็วขึ้น',
+      skillCd: 16.0, skillDur: 5.5,
+      bars: { hp: 4, speed: 4, guns: 5, ram: 3, turn: 3 }
+    },
+    dutchie: {
+      id: 'dutchie', name: 'Flying Dutchman SpongeBob', th: 'เรือผีสิงฟองน้ำสั้นป้อม', en: 'TOON GHOST GALLEON', glyph: '👻',
+      tag: 'เรือผีสิงการ์ตูน · สั้นป้อมคล่องตัว · ราตรีผีสิง · วังวนฟองผี',
+      hp: 204, maxSpeed: 3.85, accel: 2.3, turnAccel: 4.8, turnDamp: 2.75, maxTurn: 1.58,
+      broadsideDmg: 9.1, bowDmg: 3.3,
+      reloadSide: 2.9, reloadBow: 0.98, reloadMul: 0.95,
+      cannonMul: 1.05, bowMul: 1.0, ramMul: 1.14,
+      immunity: 'burn',
+      passiveText: 'HP 204 · ปืนใหญ่ +5% · ชนหัวเรือ +14% · กันสถานะ Burn · อยู่ในสนาม → ราตรีผีสิง',
+      skillId: 'maelstrom', skillName: 'BUBBLE TIDE', skillTh: 'วังวนฟองผี',
+      skillDesc: '5.2 วิ: reload เร็วขึ้น ~1.6 เท่า · ปืนใหญ่และหัวเรือ +20% · กระสุนทุกนัดติด Slow 2.4 วิ และ Burn 2.4 วิ',
+      skillShort: 'คำสาป Slow + Burn · reload เร็วขึ้น',
+      skillCd: 15.5, skillDur: 5.2,
+      bars: { hp: 5, speed: 3, guns: 5, ram: 4, turn: 4 }
     }
   };
-  const CLASS_ORDER = ['mail', 'bulwark', 'tempest', 'pearl'];
+  const CLASS_ORDER = ['mail', 'merry', 'pearl', 'dutchman', 'dutchie'];
 
   /* ── ธีมสีของแต่ละเรือ (ส่งให้ ship.js / renderer) ───────── */
 
@@ -143,17 +158,17 @@
       flags: { o: '#e0763f', c: '#f4e5c8', O: '#e1753f', p: '#70437b' },
       glow: '#ffb162'
     },
-    bulwark: {
-      hullTint: [0.78, 0.74, 0.82],
-      sail: { c: '#e4dac8', d: '#cfc3b1', o: '#b55238', O: '#cf6b47', p: '#34436b', r: '#67544b', g: '#d6ae6a' },
-      flags: { o: '#b55238', c: '#e4dac8', O: '#cf6b47', p: '#34436b' },
-      glow: '#ffae62'
-    },
-    tempest: {
-      hullTint: [0.98, 0.82, 0.74],
-      sail: { c: '#f5e4c6', d: '#e8d0ab', o: '#c23e2c', O: '#dd5538', p: '#4a2a45', r: '#7b5944', g: '#f0b551' },
-      flags: { o: '#c23e2c', c: '#f5e4c6', O: '#dd5538', p: '#4a2a45' },
-      glow: '#ffa257'
+    // Going Merry uses its own dedicated hand-sculpted model (js/goingmerry.js).
+    merry: {
+      model: 'merry',
+      hullTint: [1.0, 1.0, 1.0],
+      sail: { c: '#f7efdd', d: '#ebdec4', o: '#d94e36', O: '#eb6547', p: '#5ba743', r: '#e4cca5', g: '#ffd27d' },
+      flags: { o: '#191920', c: '#f5eddc', O: '#282832', p: '#f1bd4b' },
+      glow: '#ffb25d',
+      // soft cloud-like wisps from the little stern cloud-screw pods
+      steam: '#fffaf2', steamEnd: '#ffd7c4', steamRate: 0.8, steamSize: 0.9, steamAlpha: 0.85,
+      wake: '#fff7ea', wakeEnd: '#ffd9c9',
+      boostWake: '#fff4e0', boostWakeEnd: '#ffcfae'
     },
     corsair: {
       hullTint: [0.66, 0.53, 0.64],
@@ -172,6 +187,30 @@
       steam: '#c4f4ee', steamEnd: '#628bd3', steamRate: 0.62, steamSize: 0.82, steamAlpha: 0.62,
       wake: '#d8fbf6', wakeEnd: '#8fc2ec',
       boostWake: '#c9f8ff', boostWakeEnd: '#7fdcff'
+    },
+    // The Flying Dutchman is the Sculta-sculpted ghost galleon (js/dutchman.js + js/dutchman_model.js).
+    dutchman: {
+      model: 'dutchman',
+      hullTint: [1.1, 1.14, 1.08],
+      sail: { c: '#2f4c48', d: '#233a38', o: '#2f6b58', O: '#3f8f6e', p: '#8fae8e', r: '#3b3327', g: '#7dffbe' },
+      flags: { o: '#13201e', c: '#9dffcb', O: '#1b302c', p: '#57e8a6' },
+      glow: '#7dffbe',
+      // pallid spectral mist, emerald wake and ghost-fire boost
+      steam: '#9dffd0', steamEnd: '#1d6f62', steamRate: 0.82, steamSize: 0.9, steamAlpha: 0.62,
+      wake: '#a8ffd9', wakeEnd: '#237f72',
+      boostWake: '#b8ffe2', boostWakeEnd: '#45ffc2'
+    },
+    // Flying Dutchman SpongeBob is the short, chubby cartoon ghost ship built 100% in code (js/dutchie.js).
+    dutchie: {
+      model: 'dutchie',
+      hullTint: [1.04, 1.08, 1.0],
+      sail: { c: '#a8e23c', d: '#7fbf2a', o: '#3a6b2a', O: '#5a9a34', p: '#2b5a3a', r: '#b08a41', g: '#d6ff68' },
+      flags: { o: '#143829', c: '#d6ff68', O: '#1f4f3a', p: '#b7ff3a' },
+      glow: '#c6ff48',
+      // bright lime ghost-fire mist, swamp-green wake and neon boost
+      steam: '#d8ff7a', steamEnd: '#3a8a3a', steamRate: 0.84, steamSize: 0.86, steamAlpha: 0.6,
+      wake: '#d4ff7c', wakeEnd: '#3f8f3f',
+      boostWake: '#e6ff9a', boostWakeEnd: '#9dff3a'
     }
   };
 
@@ -189,12 +228,13 @@
     immune: ['IMMUNE!', 'NO EFFECT!', 'HA! NOPE!'],
     boost: ['ZOOM!', 'CATCH ME!', 'WHOOSH!', 'TOO SLOW!'],
     evade: ['MISSED ME!', 'NICE TRY!', 'SWOOSH!'],
-    ram: ['RAMMING SPEED!', 'OUTTA MY WAY!', 'CRUNCH!'],
+    ram: ['MERRY RAM!', 'OUTTA MY WAY!', 'FULL SAIL AHEAD!'],
     rammed: ['HEY! WATCH IT!', 'OOF! MY RIBS!', 'CHEAP SHOT!'],
     skill_mail: ['SPECIAL DELIVERY!', 'EXPRESS MAIL!'],
-    skill_bulwark: ['CLOUDBREAKER!', 'COMING THROUGH!'],
-    skill_tempest: ['INFERNO!!', 'BURN, BABY!'],
+    skill_merry: ['MERRY RAM!', 'HERE WE GO!', 'ALL ABOARD!'],
     skill_pearl: ['CURSED TIDE!', 'FEEL THE CURSE!', 'ABYSS TAKE YOU!'],
+    skill_dutchman: ['ABYSSAL TIDE!', 'THE DEEP HUNGERS!', 'NO ESCAPE!'],
+    skill_dutchie: ['BUBBLE TIDE!', 'GHOSTLY GIGGLE!', 'SPONGE-SPECTRAL SWEEP!', 'FEEL THE BUBBLES!'],
     low: ["I'M TOO YOUNG TO SINK!", 'NOT LIKE THIS!', 'IS THAT SMOKE?!'],
     kill: ['RETURN TO SENDER!', 'SPECIAL DELIVERY!', 'AIR MAIL WINS!'],
     dead: ['BLAARGH!', 'CURSE YOU, POSTMAN!', 'AAAAAH!']
@@ -329,7 +369,7 @@
 
   function createSimulation() {
     const game = {
-      ships: [createShipState('mail', 'player'), createShipState('bulwark', 'enemy')],
+      ships: [createShipState('mail', 'player'), createShipState('merry', 'enemy')],
       projectiles: [],
       events: [],
       time: 0, roundTime: 0,
@@ -355,11 +395,11 @@
     }
 
     function resetRoster(classes) {
-      const src = Array.isArray(classes) && classes.length ? classes : ['mail', 'bulwark'];
+      const src = Array.isArray(classes) && classes.length ? classes : ['mail', 'merry'];
       const n = clamp(src.length, 2, MAX_SHIPS);
       const list = [];
       for (let i = 0; i < n; i++) {
-        const cls = CLASSES[src[i]] ? src[i] : (i === 0 ? 'mail' : 'bulwark');
+        const cls = CLASSES[src[i]] ? src[i] : (i === 0 ? 'mail' : 'merry');
         list.push(createShipState(cls, i === 0 ? 'player' : 'enemy'));
       }
       game.ships = list;
@@ -475,7 +515,7 @@
       }
       // ป้องกันการกดซ้ำในเฟรมเดียวจาก AI
       s._skillUsedAt = game.time;
-      if (id === 'express' || id === 'inferno' || id === 'curse') {
+      if (id === 'express' || id === 'curse' || id === 'maelstrom') {
         s.guns.port *= 0.45; s.guns.star *= 0.45; s.guns.bow *= 0.45;
       }
       emit('skill', { ship: s, id, name: s.def.skillName });
@@ -485,8 +525,8 @@
     function buffReloadMul(s) {
       let m = 1;
       if (s.buff.id === 'express') m *= 0.42;
-      if (s.buff.id === 'inferno') m *= 0.62;
       if (s.buff.id === 'curse') m *= 0.68;
+      if (s.buff.id === 'maelstrom') m *= 0.62;
       return m;
     }
 
@@ -497,19 +537,20 @@
         x: o.x, y: o.y, z: o.z, vx: o.vx, vy: o.vy || 0, vz: o.vz, g: o.g === undefined ? 10 : o.g,
         owner: o.owner, ammo: o.ammo, ammoIndex: o.ammoIndex, damage: o.damage,
         age: 0, life: o.life, radius: o.radius || 0.2, kind: o.kind || 'side',
-        charge: o.charge || 0, perfect: !!o.perfect, curse: !!o.curse, trailT: 0
+        charge: o.charge || 0, perfect: !!o.perfect, curse: !!o.curse, ghost: !!o.ghost, trailT: 0
       });
     }
 
-    function fireBroadsideSide(s, side, forceInferno, mult) {
+    function fireBroadsideSide(s, side, mult) {
       if (!mult) mult = chargeMult('side', null);
       const gunKey = side > 0 ? 'star' : 'port';
       const def = s.def;
       s.guns[gunKey] = Math.max(0.15, def.reloadSide * def.reloadMul * buffReloadMul(s));
-      const ammoIdx = (forceInferno || s.buff.id === 'inferno') ? 1 : s.ammo;
+      const ammoIdx = s.ammo;
       const ammo = AMMO[ammoIdx];
       const curseOn = s.buff.id === 'curse';
-      const skillDmg = (s.buff.id === 'express' ? 1.25 : 1) * (s.buff.id === 'inferno' ? 1.05 : 1) * (curseOn ? 1.18 : 1);
+      const ghostOn = s.buff.id === 'maelstrom';
+      const skillDmg = (s.buff.id === 'express' ? 1.25 : 1) * (curseOn ? 1.18 : 1) * (ghostOn ? 1.2 : 1);
       const shellDmg = def.broadsideDmg * def.cannonMul * ammo.dmgMul * skillDmg * mult.dmg;
       const f = fwdOf(s), sb = stbOf(s);
       const dx = sb[0] * side, dz = sb[1] * side;
@@ -528,7 +569,7 @@
           vx: pdx * speed + s.vx * 0.28, vz: pdz * speed + s.vz * 0.28,
           vy: (BALLISTICS.side.vy + Math.random() * 0.45) * mult.vy, g: BALLISTICS.side.g,
           owner: s, ammo, ammoIndex: ammoIdx, damage: shellDmg, life: BALLISTICS.side.life, radius: 0.22, kind: 'side',
-          charge: mult.c, perfect: mult.perfect, curse: curseOn
+          charge: mult.c, perfect: mult.perfect, curse: curseOn, ghost: ghostOn
         });
       }
       // แรงสะท้อนถอยหลัง (กระสุนชาร์จแรงจะถอยหลังมากกว่าเล็กน้อย)
@@ -537,7 +578,7 @@
       s.stats.shots += 3;
       s.lastFireT = game.time;
       emit('fireBroadside', {
-        ship: s, side, forced: !!(forceInferno || s.buff.id === 'inferno'), ammo: ammo.id, count: 3,
+        ship: s, side, ammo: ammo.id, count: 3,
         charge: mult.c, perfect: mult.perfect
       });
     }
@@ -545,15 +586,7 @@
     function tryFireBroadside(s, side, ch) {
       const key = side > 0 ? 'star' : 'port';
       if (s.guns[key] > 0.001) return false;
-      const mult = chargeMult('side', ch);
-      if (s.buff.id === 'inferno') {
-        // ยิงสองกราบพร้อมกัน (ฝั่งที่พร้อม)
-        let any = false;
-        if (s.guns.port <= 0.001) { fireBroadsideSide(s, -1, true, mult); any = true; }
-        if (s.guns.star <= 0.001) { fireBroadsideSide(s, 1, true, mult); any = true; }
-        return any;
-      }
-      fireBroadsideSide(s, side, false, mult);
+      fireBroadsideSide(s, side, chargeMult('side', ch));
       return true;
     }
 
@@ -565,7 +598,8 @@
       const ammoIdx = s.ammo;
       const ammo = AMMO[ammoIdx];
       const curseOn = s.buff.id === 'curse';
-      const dmg = def.bowDmg * def.bowMul * ammo.dmgMul * (s.buff.id === 'express' ? 1.1 : 1) * (curseOn ? 1.18 : 1) * mult.dmg;
+      const ghostOn = s.buff.id === 'maelstrom';
+      const dmg = def.bowDmg * def.bowMul * ammo.dmgMul * (s.buff.id === 'express' ? 1.1 : 1) * (curseOn ? 1.18 : 1) * (ghostOn ? 1.2 : 1) * mult.dmg;
       const f = fwdOf(s);
       const spread = (Math.random() - 0.5) * 0.05;
       const cs = Math.cos(spread), sn = Math.sin(spread);
@@ -576,7 +610,7 @@
         vx: dx * bSpeed + s.vx * 0.4, vz: dz * bSpeed + s.vz * 0.4,
         vy: (BALLISTICS.bow.vy + Math.random() * 0.3) * mult.vy, g: BALLISTICS.bow.g,
         owner: s, ammo, ammoIndex: ammoIdx, damage: dmg, life: BALLISTICS.bow.life, radius: 0.17, kind: 'bow',
-        charge: mult.c, perfect: mult.perfect, curse: curseOn
+        charge: mult.c, perfect: mult.perfect, curse: curseOn, ghost: ghostOn
       });
       s.vx -= f[0] * 0.14; s.vz -= f[1] * 0.14;
       s.stats.shots += 1;
@@ -817,6 +851,11 @@
             if (target.status.slow < 2.25) applyStatus(target, 'slow', 2.6, p.owner);
             if (target.status.mark < 2.75) applyStatus(target, 'mark', 3.2, p.owner);
           }
+          // ABYSSAL TIDE (Flying Dutchman): every shell during the buff also drags targets into Slow + Burn.
+          if (target.alive && p.ghost) {
+            if (target.status.slow < 2.0) applyStatus(target, 'slow', 2.4, p.owner);
+            if (target.status.burn < 1.7) applyStatus(target, 'burn', 2.4, p.owner);
+          }
           p.owner.stats.hits++;
           emit('hit', {
             target, attacker: p.owner, damage: dmg, ammoId: ammo.id, ammoIndex: p.ammoIndex,
@@ -987,13 +1026,13 @@
           emit('evadeAI', { ship: s });
         }
       }
-      // ram decision (บูลวาร์กชอบพุ่งชน, ลำอื่นชนเมื่อศัตรูเหลือเลือดน้อย)
+      // ram decision (Going Merry ชอบพุ่งชนด้วยหัวเรือแกะ, ลำอื่นชนเมื่อศัตรูเหลือเลือดน้อย)
       const canRamThink = ai.state !== 'evade' && ai.state !== 'ram' && ai.ramThinkT <= 0 && ai.startDelay <= 0;
-      const wantRam = s.def.id === 'bulwark' ? (d < 9.6) : (d < 8.0 && e.hp / e.maxHp < 0.4);
+      const wantRam = s.def.id === 'merry' ? (d < 9.6) : (d < 8.0 && e.hp / e.maxHp < 0.4);
       if (canRamThink) {
         if (wantRam && d > 4.4 && Math.abs(diff(dirAng, s.hdg)) < 0.6) {
           ai.state = 'ram'; ai.stateT = 1.3;
-          ai.ramThinkT = s.def.id === 'bulwark' ? 9.0 + Math.random() * 3.5 : 11.0 + Math.random() * 4.0;
+          ai.ramThinkT = s.def.id === 'merry' ? 9.0 + Math.random() * 3.5 : 11.0 + Math.random() * 4.0;
           emit('ramCry', { ship: s });
         } else {
           ai.ramThinkT = 0.9;
@@ -1035,7 +1074,7 @@
         targetH = dirAng;
         throttle = 1;
         if (d < 8.6 && Math.abs(diff(dirAng, s.hdg)) < 0.32 && s.boostEnergy >= 40 && s.boostTimer <= 0 && s.boostCd <= 0) wantBoost = true;
-        if (s.def.id === 'bulwark' && d < 9.4 && s.skillCd <= 0 && s.buff.time <= 0) useSkillNow = true;
+        if (s.def.id === 'merry' && d < 9.4 && s.skillCd <= 0 && s.buff.time <= 0) useSkillNow = true;
       } else {
         // jockey: รักษาระยะ 9.5–14 แล้วหันกราบเข้าหา
         const edgeFar = ARENA_R - 5.2;
@@ -1074,15 +1113,15 @@
       if (!useSkillNow && ai.skillThinkT <= 0) {
         ai.skillThinkT = 0.35;
         if (s.skillCd <= 0 && s.buff.time <= 0) {
-          if (s.def.id === 'tempest') {
-            if (d < 15.5 && minSideErr < 0.24) useSkillNow = true;
-          } else if (s.def.id === 'mail') {
+          if (s.def.id === 'mail') {
             if (d < 18 && minSideErr < 0.3 && (e.hp / e.maxHp < 0.85 || e.status.burn > 0 || e.status.mark > 0)) useSkillNow = true;
-          } else if (s.def.id === 'bulwark') {
+          } else if (s.def.id === 'merry') {
             if ((s.status.burn > 0 || s.status.mark > 0) && d < 12) useSkillNow = true;
             else if (s.hp / s.maxHp < 0.5 && d < 12) useSkillNow = true;
           } else if (s.def.id === 'pearl') {
             if (d < 17 && minSideErr < 0.26) useSkillNow = true;
+          } else if (s.def.id === 'dutchman' || s.def.id === 'dutchie') {
+            if (d < 17.5 && minSideErr < 0.27) useSkillNow = true;
           }
         }
       }
@@ -1105,12 +1144,8 @@
       }
       // firing
       const angBow = Math.abs(diff(bowAimAng, s.hdg));
-      if (s.buff.id === 'inferno') {
-        if (d < 17 && (errStar < 0.26 || errPort < 0.26)) { ctrl.firePort = true; ctrl.fireStar = true; }
-      } else {
-        if (d < 19.5 && errStar < 0.125) ctrl.fireStar = true;
-        if (d < 19.5 && errPort < 0.125) ctrl.firePort = true;
-      }
+      if (d < 19.5 && errStar < 0.125) ctrl.fireStar = true;
+      if (d < 19.5 && errPort < 0.125) ctrl.firePort = true;
       if (d < 14.5 && angBow < 0.085) ctrl.fireBow = true;
 
       // หลบเมื่อไม่มี Boost: หักเลี้ยวแรงขึ้น
@@ -1272,7 +1307,7 @@
     game.applyStatus = applyStatus;
     game.ellipseHit = ellipseHit;
 
-    reset('mail', 'bulwark');
+    reset('mail', 'merry');
     return game;
   }
 
@@ -1282,3 +1317,5 @@
     createSimulation, headingOfDir, wrapAngle, fwdOf, stbOf, createShipState, predictShot, chargeMult
   };
 })();
+
+

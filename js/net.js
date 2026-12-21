@@ -106,7 +106,7 @@
     for (let i = 0; i < game.projectiles.length; i++) {
       const p = game.projectiles[i];
       if (p._nid === undefined) p._nid = ++game._netNid;
-      pr.push([p._nid, p.x, p.y, p.z, p.vx, p.vy, p.vz, p.g, p.ammoIndex, p.kind, p.age, p.life, p.charge || 0, p.perfect ? 1 : 0]);
+      pr.push([p._nid, p.x, p.y, p.z, p.vx, p.vy, p.vz, p.g, p.ammoIndex, p.kind, p.age, p.life, p.charge || 0, p.perfect ? 1 : 0, (p.curse ? 1 : 0) | (p.ghost ? 2 : 0)]);
     }
     const wIdx = game.winner ? game.ships.indexOf(game.winner) : -1;
     return {
@@ -169,6 +169,7 @@
       }
       p.x = a[1]; p.y = a[2]; p.z = a[3]; p.vx = a[4]; p.vy = a[5]; p.vz = a[6]; p.g = a[7];
       p.ammoIndex = a[8]; p.kind = a[9]; p.age = a[10]; p.life = a[11]; p.charge = a[12]; p.perfect = !!a[13];
+      p.curse = !!(a[14] & 1); p.ghost = !!(a[14] & 2);
       p.ammo = AMMO[p.ammoIndex] || AMMO[0];
     }
     for (let i = projs.length - 1; i >= 0; i--) {

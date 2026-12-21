@@ -21,6 +21,13 @@
       <div class="wind-layer" id="windLayer">
         <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
       </div>
+      <!-- weather overlays: foreground rain veil, rolling fog, lightning flash & bolt -->
+      <div class="weather-rain" id="weatherRain" aria-hidden="true"></div>
+      <div class="weather-fog" id="weatherFog" aria-hidden="true"></div>
+      <div class="fx fx-lightning" id="fxLightning" aria-hidden="true"></div>
+      <div class="lightning-bolt" id="lightningBolt" aria-hidden="true">
+        <svg viewBox="0 0 120 260" preserveAspectRatio="xMidYMin meet"><path id="lightningPath" d=""></path></svg>
+      </div>
       <div class="fx fx-boost" id="fxBoost"></div>
       <div class="fx fx-hit" id="fxHit"></div>
       <div class="fx fx-low" id="fxLow"></div>
@@ -74,7 +81,27 @@
         <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="6" y="4.5" width="4" height="15" rx="1.2" fill="currentColor"></rect><rect x="14" y="4.5" width="4" height="15" rx="1.2" fill="currentColor"></rect></svg>
       </button>
       <button class="icon-btn" id="btnMute" type="button" title="เปิด/ปิดเสียง (M)" aria-label="เปิดหรือปิดเสียง">♪</button>
+      <!-- compact time / weather buttons for small screens during battle -->
+      <button class="icon-btn sky-mini" id="skyTimeMini" type="button" title="เปลี่ยนช่วงเวลา" aria-label="เปลี่ยนช่วงเวลา">☀</button>
+      <button class="icon-btn sky-mini" id="skyWeatherMini" type="button" title="เปลี่ยนสภาพอากาศ" aria-label="เปลี่ยนสภาพอากาศ">☀</button>
     </div>
+
+    <!-- ── เวลา & สภาพอากาศ (คลิกหรือกด T / R) ─────────────── -->
+    <aside class="sky-dock" id="skyDock" aria-label="เวลาและสภาพอากาศของแผนที่">
+      <button class="sky-btn sky-btn--time" id="skyTimeBtn" type="button" title="เปลี่ยนช่วงเวลา (T)">
+        <span class="sky-ico" id="skyIcon">☀</span>
+        <span class="sky-copy"><b id="skyPhase">กลางวัน</b><small id="skyClock">10:48</small></span>
+        <kbd>T</kbd>
+      </button>
+      <span class="sky-divider" aria-hidden="true"></span>
+      <button class="sky-btn sky-btn--weather" id="skyWeatherBtn" type="button" title="เปลี่ยนสภาพอากาศ (R)">
+        <span class="sky-ico sky-ico--w" id="skyWIcon">☀</span>
+        <span class="sky-copy"><b id="skyWeather">แจ่มใส</b><small id="skyWSub">CLEAR SKIES</small></span>
+        <kbd>R</kbd>
+      </button>
+      <span class="sky-hint" id="skyHint">T เปลี่ยนเวลา · R เปลี่ยนอากาศ</span>
+    </aside>
+    <div class="sky-toast" id="skyToast" role="status" aria-live="polite"></div>
 
     <!-- ── เกม HUD (แสดงระหว่างต่อสู้) ─────────────────────── -->
     <div class="hud" id="hud" aria-hidden="true">
@@ -99,8 +126,8 @@
         </div>
         <div class="duel-side duel-side--enemy">
           <div class="duel-name-row">
-            <span class="duel-sub" id="hudESub">IRON RAM</span>
-            <strong id="hudEName">Bulwark</strong>
+            <span class="duel-sub" id="hudESub">JOYFUL CARAVEL</span>
+            <strong id="hudEName">Going Merry</strong>
             <span class="duel-tag duel-tag--enemy">RIVAL</span>
           </div>
           <div class="hp-bar hp-bar--enemy">
@@ -176,6 +203,7 @@
           <div><kbd>SHIFT</kbd><span>Boost หลบ/กลับลำ</span></div>
           <div><kbd>1</kbd>–<kbd>4</kbd><span>เปลี่ยนกระสุน</span></div>
           <div><kbd>F</kbd><span>สกิลพิเศษ</span></div>
+          <div><kbd>T</kbd><kbd>R</kbd><span>เวลา / สภาพอากาศ</span></div>
           <div><kbd>P</kbd><kbd>M</kbd><span>พัก / เสียง</span></div>
         </div>
         <div class="hints-foot">กด Q / E / Space ค้าง = ชาร์จกระสุน<br>ปล่อยตอนแสง <b>PING!</b> = PERFECT<br>คลิกซ้ายค้างแล้วลาก = หมุนกล้อง · ล้อเมาส์ = ซูม</div>
@@ -276,16 +304,24 @@
         <div class="menu-head">
           <span class="menu-kicker"><i class="kicker-stripe"></i>1 VS 1 · CLOUD-SEA DEATHMATCH</span>
           <h2 class="menu-title">เลือกเรือรบ<span class="menu-title-en">SKY DUEL</span></h2>
-          <p class="menu-lead"><span class="hint-kb">บังคับด้วยคีย์บอร์ด · </span><span class="hint-touch">บังคับด้วยจอยบนจอ + ปุ่มยิง · </span>ยิงปืนใหญ่สองกราบ · พุ่งชนด้วยหัวเรือ · หลบด้วย Boost <br>เลือกได้ 4 ลำ — คู่ต่อสู้จะสุ่มมาจากอีกสามลำที่เหลือ ต่างกันที่สไตล์ สกิล และภูมิคุ้มกันสถานะ</p>
+          <p class="menu-lead"><span class="hint-kb">บังคับด้วยคีย์บอร์ด · </span><span class="hint-touch">บังคับด้วยจอยบนจอ + ปุ่มยิง · </span>ยิงปืนใหญ่สองกราบ · พุ่งชนด้วยหัวเรือ · หลบด้วย Boost <br>เลือกได้ 5 ลำ — Aeropostale · Going Merry · Black Pearl · <b>Flying Dutchman</b> · <b>Flying Dutchman SpongeBob</b> (เรือผีสิงสั้นป้อมการ์ตูน สร้างจากโค้ดล้วน · เรือผีทำให้แผนที่กลายเป็นราตรีผีสิง!) · กลางวัน/กลางคืน + สภาพอากาศเปลี่ยนเองได้</p>
         </div>
-        <div class="ship-cards" id="shipCards"><!-- สร้างโดย main.js --></div>
+        <div class="ship-carousel" id="shipCarousel">
+          <div class="ship-slider" id="shipSlider" aria-label="สไลด์เลือกเรือ">
+            <button class="ship-slider-arrow ship-slider-arrow--prev" id="shipPrev" type="button" aria-label="เรือลำก่อนหน้า"><span aria-hidden="true">‹</span></button>
+            <div class="ship-cards ship-slider-track" id="shipCards"><!-- สร้างโดย main.js --></div>
+            <button class="ship-slider-arrow ship-slider-arrow--next" id="shipNext" type="button" aria-label="เรือลำถัดไป"><span aria-hidden="true">›</span></button>
+          </div>
+          <div class="ship-slider-dots" id="shipDots" aria-label="เลือกเรือ"></div>
+        </div>
         <div class="menu-foot">
           <div class="menu-hints">
             <span class="hint-kb">
-              <kbd>←</kbd><kbd>→</kbd> หรือ <kbd>1</kbd>–<kbd>4</kbd> เลือกเรือ
+              <kbd>←</kbd><kbd>→</kbd> หรือ <kbd>1</kbd>–<kbd>5</kbd> เลือกเรือ
               <span class="dot">·</span>
               <kbd>Enter</kbd> เริ่มการต่อสู้
               <span class="dot">·</span>
+              <kbd>T</kbd><kbd>R</kbd> เวลา / อากาศ
             </span>
             <span class="hint-touch">
               แตะการ์ดเพื่อเลือกเรือ แล้วกด “เริ่มการต่อสู้”
@@ -428,9 +464,15 @@
   <script src="js/shaders.js"></script>
   <script src="js/ship.js"></script>
   <script src="js/blackpearl.js"></script>
+  <script src="js/goingmerry.js"></script>
+  <script src="js/dutchie.js"></script>
+  <script src="js/dutchman_model.js"></script>
+  <script src="js/dutchman.js"></script>
+  <script src="js/previews.js"></script>
   <script src="js/world.js"></script>
   <script src="js/islands.js"></script>
   <script src="js/game.js"></script>
+  <script src="js/atmosphere.js"></script>
   <script src="js/audio.js"></script>
   <script src="js/vendor/peerjs.min.js"></script>
   <script src="js/net.js"></script>

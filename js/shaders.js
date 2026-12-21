@@ -40,6 +40,9 @@
     uniform vec3 uZenith, uUpper, uMid, uHorCool, uHorWarm, uSeaCool, uSeaWarm;
     uniform vec3 uSunCore, uSunMid, uSunEdge;
     uniform vec3 uCloudLitWarm, uCloudLitCool, uCloudShade;
+    // dynamic atmosphere: stars, cloud cover (weather), lightning flash
+    uniform float uStarAmt, uCloudCover, uLightning, uSpectral;
+    uniform vec3 uLightningColor;
 
     ${TONEMAP}
 
@@ -106,52 +109,68 @@
         col = mix(hor, sea, smoothstep(0.0, 0.14, -y));
       }
 
-      // 夕阳大范围光晕（收紧，避免把天空洗白）
+      float cover = clamp(uCloudCover, 0.0, 1.0);
+
+      // sun / moon halo (tightened so the sky never washes out; muffled by thick weather cloud)
       float sd = max(dot(dir, uSunDir), 0.0);
       float haloVis = 1.0 - smoothstep(0.30, 0.68, y) * 0.45;
-      col += uSunEdge * (0.017 * pow(sd, 2.6) + 0.052 * pow(sd, 18.0) + 0.15 * pow(sd, 95.0) + 0.28 * pow(sd, 900.0)) * haloVis;
+      float haloWeather = mix(1.0, 0.28, cover);
+      col += uSunEdge * (0.017 * pow(sd, 2.6) + 0.052 * pow(sd, 18.0) + 0.15 * pow(sd, 95.0) + 0.28 * pow(sd, 900.0)) * haloVis * haloWeather;
 
-      // 星子
-      if (y > 0.1) {
-        vec3 sp = dir * 96.0;
+      // stars (twinkling; bright on clear nights, hidden by day and heavy cloud)
+      if (y > 0.06 && uStarAmt > 0.01) {
+        vec3 sp = dir * 104.0;
         vec3 ip = floor(sp);
         vec3 fp = fract(sp) - 0.5;
         float h = hash31(ip + 4.7);
-        float rad = 0.14 + 0.24 * hash31(ip + 9.1);
-        float star = (1.0 - smoothstep(0.0, rad, length(fp))) * step(0.974, h);
-        float tw = 0.62 + 0.38 * sin(uTime * 1.6 + h * 43.0);
-        col += vec3(1.0, 0.86, 0.72) * star * tw * smoothstep(0.14, 0.55, y) * (1.0 - warm * 0.92) * 0.6;
+        float rad = 0.13 + 0.25 * hash31(ip + 9.1);
+        float star = (1.0 - smoothstep(0.0, rad, length(fp))) * step(0.962, h);
+        float h2 = hash31(ip + 13.3);
+        float big = step(0.994, h2);
+        float tw = 0.60 + 0.40 * sin(uTime * (1.2 + h * 2.2) + h * 43.0);
+        vec3 starCol = mix(vec3(1.0, 0.86, 0.72), vec3(0.72, 0.95, 1.0), h2);
+        float starVis = smoothstep(0.08, 0.40, y) * (1.0 - cover * 0.95);
+        col += starCol * star * (tw + big * 1.2) * (1.0 + big * 1.4) * starVis * uStarAmt * (0.55 + 0.5 * uSpectral);
+        // faint milky band on spectral nights
+        float band = pow(max(0.0, 1.0 - abs(dot(dir, normalize(vec3(-0.35, 0.55, -0.76)))) * 2.1), 3.0);
+        col += vec3(0.35, 0.9, 0.65) * band * uSpectral * 0.055 * starVis;
       }
 
-      // 地平线附近的云堤
+      // horizon cloud bank (grows as weather cloud cover rises)
       float denom = max(y + 0.16, 0.07);
       vec2 pp = dir.xz / denom;
-      pp = pp * 0.46 + vec2(-uTime * 0.0065, uTime * 0.0022);
+      pp = pp * 0.46 + vec2(-uTime * 0.0065 * (1.0 + cover * 1.6), uTime * 0.0022 * (1.0 + cover * 1.6));
       float nB = fbm5(pp + vec2(4.2, 1.7));
       float nS = fbm5(pp + vec2(3.75, 1.98));
-      float cloudMask = smoothstep(-0.055, 0.012, y) * (1.0 - smoothstep(0.035, 0.30, y));
-      float bank = smoothstep(0.42, 0.62, nB + 0.07 * (1.0 - smoothstep(0.0, 0.2, y))) * cloudMask;
-      float lightAmt = clamp(warm * 0.40 + (nB - nS) * 3.1 + 0.30, 0.0, 1.0);
+      float bankTop = mix(0.30, 0.56, cover);
+      float cloudMask = smoothstep(-0.055, 0.012, y) * (1.0 - smoothstep(0.035, bankTop, y));
+      float bLo = mix(0.42, 0.12, cover);
+      float bHi = mix(0.62, 0.40, cover);
+      float bank = smoothstep(bLo, bHi, nB + 0.07 * (1.0 - smoothstep(0.0, 0.2, y)) + cover * 0.05) * cloudMask;
+      float lightAmt = clamp(warm * 0.40 + (nB - nS) * 3.1 + 0.30 - cover * 0.18, 0.0, 1.0);
       vec3 lit = mix(uCloudLitCool, uCloudLitWarm, warm);
       vec3 shadeCol = mix(uCloudShade, uCloudShade * vec3(1.18, 0.76, 0.72), warm * 0.8);
       vec3 bankCol = mix(shadeCol, lit, smoothstep(0.18, 0.80, lightAmt));
-      // 靠近太阳的云缘金边
-      bankCol += uSunEdge * pow(max(sd, 0.0), 6.0) * 0.5 * smoothstep(0.5, 0.95, nB);
-      col = mix(col, bankCol, bank * 0.93);
+      // rim light near the sun / lightning bounce inside storm clouds
+      bankCol += uSunEdge * pow(max(sd, 0.0), 6.0) * 0.5 * smoothstep(0.5, 0.95, nB) * haloWeather;
+      bankCol += uLightningColor * uLightning * (0.35 + 0.55 * smoothstep(0.35, 0.8, nB));
+      col = mix(col, bankCol, bank * 0.94);
 
-      // 更高处的薄云带
+      // high cloud veil
       vec2 p2 = dir.xz / max(y + 0.30, 0.14);
-      p2 = vec2(p2.x * 0.62, p2.y * 1.02) + vec2(uTime * 0.0045, 1.7);
+      p2 = vec2(p2.x * 0.62, p2.y * 1.02) + vec2(uTime * 0.0045 * (1.0 + cover * 1.5), 1.7);
       float warp = fbm4(p2 * 0.55 + vec2(0.0, 0.2 * uTime * 0.01));
       float wisp = fbm4(p2 * 0.85 + vec2(warp * 1.4, 0.0));
       float wispMask = smoothstep(0.05, 0.2, y) * (1.0 - smoothstep(0.44, 0.86, y));
-      float wispD = smoothstep(0.53, 0.78, wisp) * wispMask;
+      float wispD = smoothstep(mix(0.53, 0.34, cover), mix(0.78, 0.62, cover), wisp) * wispMask;
       vec3 wispCol = mix(uCloudLitCool, uCloudLitWarm, warmBroad * 0.9) * (0.82 + 0.26 * warm);
-      col = mix(col, wispCol, wispD * 0.32);
+      wispCol += uLightningColor * uLightning * 0.35;
+      col = mix(col, wispCol, wispD * (0.32 + cover * 0.36));
 
-      // 低多边形切面太阳（压在远云之上）：十二道长短相间的金色光芒 + 浅色核心
+      // low-poly faceted sun / moon disc (twelve alternating rays + bright core); hidden by dense weather
       float sf = dot(dir, uSunDir);
-      if (sf > 0.0 && y > -0.06) {
+      float discVis = 1.0 - smoothstep(0.52, 0.9, cover) * 0.88;
+      if (sf > 0.0 && y > -0.06 && discVis > 0.02) {
         vec2 sp2 = vec2(dot(dir, uSunRight), dot(dir, uSunUp)) / max(sf, 0.04);
         float r = length(sp2);
         float th = atan(sp2.y, sp2.x);
@@ -190,14 +209,17 @@
         if (inRay > 0.001) {
           vec3 sunCol = rayCol * mix(0.70, 1.0, mix(1.0, seam, smoothstep(edge2, edgeRay, r)));
           sunCol = mix(sunCol, coreCol, inCore);
-          col = mix(col, sunCol * 1.02, inRay * horizonCut);
+          col = mix(col, sunCol * 1.02, inRay * horizonCut * discVis);
         }
-        col += uSunCore * (1.0 - smoothstep(0.0, ap2 * 0.48, r)) * 0.15 * horizonCut;
+        col += uSunCore * (1.0 - smoothstep(0.0, ap2 * 0.48, r)) * 0.15 * horizonCut * discVis;
       }
 
-      // 低空一条薄薄的亮雾
+      // thin luminous haze hugging the horizon
       float haze = exp(-abs(y) * 32.0);
-      col += mix(uCloudLitCool, uCloudLitWarm, warm) * haze * 0.11;
+      col += mix(uCloudLitCool, uCloudLitWarm, warm) * haze * (0.11 + cover * 0.05);
+
+      // sheet lightning lights the entire sky dome
+      col += uLightningColor * uLightning * (0.34 + 0.34 * smoothstep(-0.1, 0.7, y));
 
       vec3 outc = finish(col, uExposure);
       float grain = hash21(gl_FragCoord.xy + fract(uTime) * 41.0) - 0.5;
@@ -275,8 +297,8 @@
       float spec = pow(max(dot(n, hv), 0.0), 24.0) * 0.075 * (1.0 - clamp(vGlow, 0.0, 1.0));
       col += uKeyColor * spec;
 
-      // 自发光
-      col += albedo * (vGlow * uEmissive) + vec3(1.0, 0.62, 0.30) * max(vGlow - 0.6, 0.0) * 0.55;
+      // emissive surfaces (window glass, ghost lanterns, ectoplasm) take on their albedo hue
+      col += albedo * (vGlow * uEmissive) + mix(vec3(1.0, 0.62, 0.30), albedo, 0.78) * max(vGlow - 0.6, 0.0) * 0.62;
 
       // 雾
       float dist = distance(vWorld, uCamPos);
@@ -391,6 +413,8 @@
     uniform sampler2D uTex;
     uniform vec3 uCamPos, uSunDir, uFogWarm, uFogCool, uTintWarm, uTintCool;
     uniform float uTime, uExposure, uOpacity, uLayer, uFogDensity;
+    uniform float uLightning;
+    uniform vec3 uLightningColor;
 
     ${TONEMAP}
 
@@ -433,6 +457,7 @@
       float alpha = dens * uOpacity;
       alpha *= smoothstep(4.0, 17.0, dist);
       alpha *= 1.0 - smoothstep(210.0, 340.0, dist) * 0.5;
+      col += uLightningColor * uLightning * 0.42 * (0.4 + 0.6 * shade);
       if (alpha < 0.004) discard;
 
       gl_FragColor = vec4(finish(col, uExposure), clamp(alpha, 0.0, 1.0));
@@ -585,6 +610,32 @@
     }
   `;
 
+  /* ── ฝน / พายุ (rain streaks, CPU-built billboards) ────────── */
+
+  const RAIN_VS = `
+    attribute vec3 aPos;
+    attribute vec3 aColor;
+    attribute float aAlpha;
+    uniform mat4 uViewProj;
+    varying vec3 vColor;
+    varying float vAlpha;
+    void main() {
+      vColor = aColor;
+      vAlpha = aAlpha;
+      gl_Position = uViewProj * vec4(aPos, 1.0);
+    }
+  `;
+
+  const RAIN_FS = `
+    precision mediump float;
+    varying vec3 vColor;
+    varying float vAlpha;
+    void main() {
+      if (vAlpha < 0.004) discard;
+      gl_FragColor = vec4(vColor, vAlpha);
+    }
+  `;
+
   /* ── 程序构建 ───────────────────────────────────────────── */
 
   function compileShader(gl, type, src, label) {
@@ -630,19 +681,24 @@
   }
 
   AM.Shaders = {
-    create(gl) {
+    // `only` (optional array) lets auxiliary renderers (e.g. menu ship previews) compile
+    // just the programs they need; omitted = compile everything, identical to before.
+    create(gl, only) {
       const P = {};
-      P.sky = createProgram(gl, SKY_VS, SKY_FS, 'sky');
-      P.mesh = createProgram(gl, MESH_VS, MESH_FS, 'mesh');
-      P.sail = createProgram(gl, SAIL_VS, SAIL_FS, 'sail');
-      P.cloud = createProgram(gl, CLOUD_VS, CLOUD_FS, 'cloud');
-      P.sprite = createProgram(gl, SPRITE_VS, SPRITE_FS, 'sprite');
-      P.glow = createProgram(gl, SPRITE_VS, GLOW_FS, 'glow');
-      P.ribbon = createProgram(gl, RIBBON_VS, RIBBON_FS, 'ribbon');
+      const want = (name) => !only || only.indexOf(name) >= 0;
+      if (want('sky')) P.sky = createProgram(gl, SKY_VS, SKY_FS, 'sky');
+      if (want('mesh')) P.mesh = createProgram(gl, MESH_VS, MESH_FS, 'mesh');
+      if (want('sail')) P.sail = createProgram(gl, SAIL_VS, SAIL_FS, 'sail');
+      if (want('cloud')) P.cloud = createProgram(gl, CLOUD_VS, CLOUD_FS, 'cloud');
+      if (want('sprite')) P.sprite = createProgram(gl, SPRITE_VS, SPRITE_FS, 'sprite');
+      if (want('glow')) P.glow = createProgram(gl, SPRITE_VS, GLOW_FS, 'glow');
+      if (want('ribbon')) P.ribbon = createProgram(gl, RIBBON_VS, RIBBON_FS, 'ribbon');
+      if (want('rain')) P.rain = createProgram(gl, RAIN_VS, RAIN_FS, 'rain');
 
       // 缓存受光网格的顶点属性位置
       for (const key of ['mesh', 'sail', 'cloud', 'ribbon']) {
         const p = P[key];
+        if (!p) continue;
         p.meshAttribs = {
           aPos: p.locA('aPos'),
           aNormal: key === 'sail' ? -1 : p.locA('aNormal'),
@@ -650,22 +706,26 @@
           aGlow: key === 'sail' ? -1 : p.locA('aGlow')
         };
       }
-      P.sail.attribs = {
-        aOpen: P.sail.locA('aOpen'),
-        aFurl: P.sail.locA('aFurl'),
-        aNormal: P.sail.locA('aNormal'),
-        aColor: P.sail.locA('aColor'),
-        aSail: P.sail.locA('aSail')
-      };
-      P.sprite.attribs = {
-        aCenter: P.sprite.locA('aCenter'),
-        aCorner: P.sprite.locA('aCorner'),
-        aSize: P.sprite.locA('aSize'),
-        aRot: P.sprite.locA('aRot'),
-        aColor: P.sprite.locA('aColor'),
-        aAlpha: P.sprite.locA('aAlpha'),
-        aCell: P.sprite.locA('aCell')
-      };
+      if (P.sail) {
+        P.sail.attribs = {
+          aOpen: P.sail.locA('aOpen'),
+          aFurl: P.sail.locA('aFurl'),
+          aNormal: P.sail.locA('aNormal'),
+          aColor: P.sail.locA('aColor'),
+          aSail: P.sail.locA('aSail')
+        };
+      }
+      if (P.sprite) {
+        P.sprite.attribs = {
+          aCenter: P.sprite.locA('aCenter'),
+          aCorner: P.sprite.locA('aCorner'),
+          aSize: P.sprite.locA('aSize'),
+          aRot: P.sprite.locA('aRot'),
+          aColor: P.sprite.locA('aColor'),
+          aAlpha: P.sprite.locA('aAlpha'),
+          aCell: P.sprite.locA('aCell')
+        };
+      }
       return P;
     }
   };

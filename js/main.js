@@ -45,32 +45,11 @@
     beaconRing.push({ x: Math.sin(ba) * (ARENA_R + 1.0), z: Math.cos(ba) * (ARENA_R + 1.0), ry: -ba, phase: bi * 1.73 });
   }
 
-  /* ── World constants (same golden-hour palette as Air Mail) ─ */
-
-  const FOG_DENSITY = 0.0040;
-  const EXPOSURE = 1.03;
-  const SUN_DIR = V.norm([-0.728, 0.060, -0.682]);
-  const SUN_RIGHT = V.norm(V.cross(SUN_DIR, [0, 1, 0]));
-  const SUN_UP = V.norm(V.cross(SUN_RIGHT, SUN_DIR));
-  const SUN_RADIUS = 0.068;
-
-  const KEY_DIR = V.norm([-0.34, 0.76, 0.55]);
-  const KEY_COLOR = scaleC(C('#ffd2a2'), 1.14);
-  const SUN_COLOR = scaleC(C('#ff8d4c'), 0.5);
-  const AMB_SKY = scaleC(C('#7f72d6'), 0.38);
-  const AMB_GROUND = scaleC(C('#c98261'), 0.30);
-  const FILL_COLOR = scaleC(C('#b9a8ff'), 0.24);
-  const FOG_WARM = C('#e68352');
-  const FOG_COOL = C('#8a5fae');
-
-  const SKY = {
-    zenith: C('#110a2a'), upper: C('#251848'), mid: C('#4e2e79'),
-    horCool: C('#9f5195'), horWarm: C('#de6c3e'), seaCool: C('#593d80'), seaWarm: C('#c96f4d'),
-    sunCore: C('#fff1cf'), sunMid: C('#ff841b'), sunEdge: C('#f0491f'),
-    cloudLitWarm: C('#ffae68'), cloudLitCool: C('#cf8aa6'), cloudShade: C('#422e70')
-  };
-
-  const WIND = [-0.55, 0.68, 0.25]; // visual wind for steam puffs
+  /* ── Dynamic atmosphere (day/night + weather, haunted by Dutchman) ─ */
+  // ENV is refreshed every frame from js/atmosphere.js: sky, sun/moon, lights, fog, wind, rain…
+  const atmo = AM.Atmosphere.create();
+  let ENV = atmo.env;
+  const WIND = [-0.55, 0.68, 0.25]; // visual wind for steam puffs (x/z overwritten from ENV)
 
   const AMMO_VIS = [
     { color: C('#fff0d6'), glow: 0.45, glowCol: scaleC(C('#ffd9a0'), 1.0), size: 0.26 },
@@ -83,6 +62,10 @@
 
   const dom = {
     sunBloom: $('sunBloom'), windLayer: $('windLayer'), fxBoost: $('fxBoost'), fxHit: $('fxHit'), fxLow: $('fxLow'),
+    fxLightning: $('fxLightning'), weatherRain: $('weatherRain'), weatherFog: $('weatherFog'), lightningBolt: $('lightningBolt'), lightningPath: $('lightningPath'),
+    skyDock: $('skyDock'), skyTimeBtn: $('skyTimeBtn'), skyWeatherBtn: $('skyWeatherBtn'),
+    skyIcon: $('skyIcon'), skyPhase: $('skyPhase'), skyClock: $('skyClock'), skyWIcon: $('skyWIcon'), skyWeather: $('skyWeather'), skyWSub: $('skyWSub'),
+    skyToast: $('skyToast'), skyHint: $('skyHint'), skyTimeMini: $('skyTimeMini'), skyWeatherMini: $('skyWeatherMini'),
     brand: $('brand'), btnMute: $('btnMute'), hud: $('hud'),
     hudPName: $('hudPName'), hudPSub: $('hudPSub'), hudPHp: $('hudPHp'), hudPHpTxt: $('hudPHpTxt'), hudPStatus: $('hudPStatus'),
     hudEName: $('hudEName'), hudESub: $('hudESub'), hudEHp: $('hudEHp'), hudEHpTxt: $('hudEHpTxt'), hudEStatus: $('hudEStatus'),
@@ -96,7 +79,8 @@
     bubbleLayer: $('bubbleLayer'), floatLayer: $('floatLayer'),
     announce: $('announce'), announceText: $('announceText'),
     countdown: $('countdown'), countdownText: $('countdownText'), countdownSub: $('countdownSub'),
-    menu: $('menu'), shipCards: $('shipCards'), rivalPreview: $('rivalPreview'), btnStart: $('btnStart'),
+    menu: $('menu'), shipCards: $('shipCards'), shipCarousel: $('shipCarousel'), shipSlider: $('shipSlider'),
+    shipPrev: $('shipPrev'), shipNext: $('shipNext'), shipDots: $('shipDots'), rivalPreview: $('rivalPreview'), btnStart: $('btnStart'),
     pauseScreen: $('pauseScreen'), btnQuitPause: $('btnQuitPause'),
     pauseKicker: $('pauseKicker'), pauseTitle: $('pauseTitle'), pauseDesc: $('pauseDesc'),
     btnQuitPauseLabel: $('btnQuitPauseLabel'), btnQuitPauseSmall: $('btnQuitPauseSmall'), btnResumePause: $('btnResumePause'),
@@ -215,7 +199,7 @@
   /* ── Renderer state ─────────────────────────────────────── */
 
   let P, world, islands, textures;
-  let skyBuf, planeBuf, spriteBuf, spriteBufData, glowBuf, glowBufData, fxBuf;
+  let skyBuf, planeBuf, spriteBuf, spriteBufData, glowBuf, glowBufData, fxBuf, rainBuf, rainBufData;
   const spriteCap = 840, glowCap = 200;
   const spriteItems = [], glowItems = [], motes = [];
   const state = {
@@ -235,7 +219,7 @@
   let phase = 'menu';
   let phaseBeforePause = 'fight';
   let selectedClass = 'mail';
-  let rivalClass = 'bulwark';
+  let rivalClass = 'merry';
   let debugAuto = false;
 
   const MAX_SHIPS = G.MAX_SHIPS; // สูงสุด 5 ลำ (free-for-all)
@@ -243,11 +227,12 @@
   const extrasCache = {};    // per extras kind mesh
   const shipVisuals = new Array(MAX_SHIPS).fill(null);
   const shipExtrasUI = new Array(MAX_SHIPS).fill(null);
-  // Black Pearl carries its own dedicated model (js/blackpearl.js) so it needs no add-on extras mesh.
-  let extraKindFor = { mail: 'mail', bulwark: 'ram', tempest: 'guns', pearl: 'pearl' };
+  // Going Merry (js/goingmerry.js) and Black Pearl (js/blackpearl.js) carry dedicated models
+  // and need no add-on extras mesh; only enemy Corsairs use buildExtras('corsair').
+  let extraKindFor = { mail: 'mail', merry: 'merry', pearl: 'pearl', dutchman: 'dutchman', dutchie: 'dutchie' };
   const shipMatrices = new Array(MAX_SHIPS).fill(null);
   const shipLooks = new Array(MAX_SHIPS).fill(G.LOOKS.mail);
-  const CLASS_ACCENT = { mail: '#f49455', bulwark: '#8fa9d8', tempest: '#e25b45', pearl: '#5fd0c6' };
+  const CLASS_ACCENT = { mail: '#f49455', merry: '#f2b84b', pearl: '#5fd0c6', dutchman: '#7dffbe', dutchie: '#c6ff48' };
   function nships() { return sim ? sim.ships.length : 0; }
   // ข้อมูลผู้เล่น (nick/class) ของเรือ local index นั้น ๆ — ใช้ใน HUD/nameplate (โหมดเพื่อน)
   function localPlayerInfo(li) {
@@ -262,6 +247,7 @@
 
   // timers
   let countdownT = 0, lastCountNum = -1, roundOverT = 0, resultShown = false;
+  let suppressSlideClickUntil = 0;
   let hitstop = 0, slowmoT = 0;
   let playerHitFlash = 0;
   let announceUntil = 0;
@@ -339,7 +325,18 @@
 
   // particles & VFX
   const smoke = [], sparks = [], debris = [], floaters = [];
+  // 3D rain streaks (weather). Each drop lives in a wrap-around box centred on the camera target.
+  const RAIN_CAP = 560;
+  const rainDrops = [];
+  const rainRng = rng(9137);
+  for (let i = 0; i < RAIN_CAP; i++) {
+    rainDrops.push({
+      x: (rainRng() - 0.5) * 68, y: (rainRng() - 0.5) * 34, z: (rainRng() - 0.5) * 68,
+      speed: 15 + rainRng() * 13, len: 1.0 + rainRng() * 1.25, width: 0.028 + rainRng() * 0.03, a: 0.35 + rainRng() * 0.45
+    });
+  }
   const funnelAcc = new Array(MAX_SHIPS * 2).fill(0);
+  const ghostAcc = new Array(MAX_SHIPS).fill(0);
   const wakeAcc = new Array(MAX_SHIPS * 2).fill(0);
   const burnAcc = new Array(MAX_SHIPS).fill(0), damageAcc = new Array(MAX_SHIPS).fill(0);
   const sinkAcc = new Array(MAX_SHIPS).fill(0), slowAcc = new Array(MAX_SHIPS).fill(0);
@@ -409,6 +406,10 @@
     gl.bindBuffer(gl.ARRAY_BUFFER, glowBuf);
     gl.bufferData(gl.ARRAY_BUFFER, glowBufData.byteLength, gl.DYNAMIC_DRAW);
     fxBuf = gl.createBuffer();
+    rainBuf = gl.createBuffer();
+    rainBufData = new Float32Array(RAIN_CAP * 6 * 7);
+    gl.bindBuffer(gl.ARRAY_BUFFER, rainBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, rainBufData.byteLength, gl.DYNAMIC_DRAW);
 
     textures = {
       puff: createGLTexture(AM.makePuffAtlasCanvas(), { mipmap: true }),
@@ -470,7 +471,7 @@
     return shipCache[lookKey];
   }
   function getExtras(kind) {
-    if (!kind || kind === 'mail' || kind === 'pearl') return null;
+    if (!kind || kind === 'mail' || kind === 'merry' || kind === 'pearl' || kind === 'dutchman' || kind === 'dutchie') return null;
     if (!(kind in extrasCache)) extrasCache[kind] = AM.buildExtras(gl, kind);
     return extrasCache[kind];
   }
@@ -487,13 +488,13 @@
     for (let i = 0; i < MAX_SHIPS; i++) {
       if (i >= n) { shipVisuals[i] = null; shipExtrasUI[i] = null; shipMatrices[i] = null; continue; }
       const s = sim.ships[i];
-      // SP: เรือลำที่ 2 เป็น Corsair ศัตรู / โหมดเพื่อน: ทุกลำใช้ลุคตามคลาสของตัวเอง
-      const key = (mp.active || i === 0) ? s.classId : 'corsair';
+      // SP: เรือลำที่ 2 เป็น Corsair ศัตรู (ยกเว้นเรือผีสิง Flying Dutchman / SpongeBob ที่ใช้โมเดลผีสิงจริง) / โหมดเพื่อน: ทุกลำใช้ลุคตามคลาสของตัวเอง
+      const key = (mp.active || i === 0 || s.classId === 'dutchman' || s.classId === 'dutchie') ? s.classId : 'corsair';
       let vis = getShipVisual(key);
       // คลาสเดียวกันหลายลำ: ต้องแยกโมเดลไม่ให้แชร์สถานะความเสียหาย/ใบเรือ
       for (let j = 0; j < i; j++) if (shipVisuals[j] === vis) { vis = AM.createShip(gl, { look: G.LOOKS[key] }); break; }
       shipVisuals[i] = vis;
-      shipExtrasUI[i] = (!mp.active && i > 0) ? getExtras('corsair') : getExtras(extraKindFor[s.classId]);
+      shipExtrasUI[i] = key === 'corsair' ? getExtras('corsair') : null;
       shipLooks[i] = G.LOOKS[key];
       s.visual = vis;
       AM.resetShip(vis, gl);
@@ -520,40 +521,195 @@
     return (
       '<button type="button" class="ship-card ship-card--' + id + (id === sel ? ' is-selected' : '') + '" data-class="' + id + '" aria-pressed="' + (id === sel) + '">' +
         '<span class="sc-check">' + (id === sel ? '✓' : (idx + 1)) + '</span>' +
-        '<div class="sc-head"><span class="sc-emblem">' + d.glyph + '</span>' +
-          '<div class="sc-titles"><div class="sc-name">' + d.name + '</div><div class="sc-en">' + d.en + '</div><div class="sc-th">' + d.th + '</div></div></div>' +
-        '<div class="sc-stats">' + bars + '</div>' +
-        '<div class="sc-tag">' + d.tag + '</div>' +
-        '<div class="sc-block"><span class="sc-label">PASSIVE · ความสามารถติดตัว</span><span>' + d.passiveText + '</span></div>' +
-        '<div class="sc-block sc-skill">' +
-          '<div class="sc-skill-head"><b>F · ' + d.skillName + '</b><span>' + d.skillTh + '</span><span class="sc-immunity">กัน ' + imm + '</span></div>' +
-          '<small>' + d.skillDesc + '</small>' +
+        '<div class="sc-preview" data-class="' + id + '" aria-hidden="true">' +
+          '<span class="sc-preview-ghost">' + d.glyph + '</span>' +
+          '<img class="sc-preview-img" alt="" draggable="false">' +
+        '</div>' +
+        '<div class="sc-body">' +
+          '<div class="sc-head"><span class="sc-emblem">' + d.glyph + '</span>' +
+            '<div class="sc-titles"><div class="sc-name">' + d.name + '</div><div class="sc-en">' + d.en + '</div><div class="sc-th">' + d.th + '</div></div></div>' +
+          '<div class="sc-stats">' + bars + '</div>' +
+          '<div class="sc-tag">' + d.tag + '</div>' +
+          '<div class="sc-block"><span class="sc-label">PASSIVE · ความสามารถติดตัว</span><span>' + d.passiveText + '</span></div>' +
+          '<div class="sc-block sc-skill">' +
+            '<div class="sc-skill-head"><b>F · ' + d.skillName + '</b><span>' + d.skillTh + '</span><span class="sc-immunity">กัน ' + imm + '</span></div>' +
+            '<small>' + d.skillDesc + '</small>' +
+          '</div>' +
         '</div>' +
       '</button>'
     );
   }
 
+  // Fill any rendered ship cards with the cached real-model preview image (or leave the
+  // CSS sky + glyph fallback in place if previews are unavailable / still rendering).
+  function refreshCardPreviews() {
+    const SP = AM.ShipPreviews;
+    if (!SP) return;
+    const boxes = document.querySelectorAll('.sc-preview');
+    for (let i = 0; i < boxes.length; i++) {
+      const box = boxes[i];
+      const id = box.getAttribute('data-class');
+      const src = SP.get(id);
+      const img = box.querySelector('.sc-preview-img');
+      if (src && img) {
+        if (img.getAttribute('src') !== src) img.src = src;
+        box.classList.add('has-img');
+        box.classList.remove('is-fallback');
+      } else if (!box.classList.contains('has-img')) {
+        box.classList.add('is-fallback');
+      }
+    }
+  }
+
+  /* ── Ship-select cover-flow slider (sideways slides, arrows, dots, swipe) ── */
+
+  function sliderMetrics() {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    let w, sideScale = 0.80, sideShiftMul = 0.865, hideSides = false;
+    if (vw <= 560) {
+      // phones: active card sits between two round arrow buttons; side cards hide
+      w = Math.max(258, vw - 92);
+      sideScale = 0.74; sideShiftMul = 0.86; hideSides = true;
+    } else if (vw <= 900) {
+      // tablets / small laptops: neighbours peek out behind the active card
+      w = Math.min(450, vw - 170);
+      sideScale = 0.78; sideShiftMul = 0.84;
+    } else if (vw <= 1160) {
+      // compact desktops (e.g. 1024×768): all three ships visible side by side,
+      // with room left & right for the arrow buttons
+      w = Math.round(Math.min(344, Math.max(302, (vw - 96) * 0.38)));
+      sideScale = 0.80; sideShiftMul = 0.86;
+    } else {
+      // wide desktops: width scales down with viewport height so the whole menu fits
+      w = Math.round(Math.min(456, Math.max(340, Math.min(vw * 0.30, vh * 0.56))));
+      sideScale = 0.79; sideShiftMul = 0.865;
+    }
+    return { w, sideScale, sideShiftMul, hideSides };
+  }
+
+  function shortestSlideOffset(i, active, n) {
+    let d = (i - active + n) % n;
+    if (d > n / 2) d -= n;
+    return d;
+  }
+
+  function layoutShipSlider(animate) {
+    if (!dom.shipCards) return;
+    const cards = Array.from(dom.shipCards.querySelectorAll('.ship-card'));
+    if (!cards.length) return;
+    const track = dom.shipCards;
+    const vw = window.innerWidth;
+    const { w, sideScale, sideShiftMul, hideSides } = sliderMetrics();
+    if (animate) track.classList.add('is-anim');
+    else track.classList.remove('is-anim');
+    track.style.setProperty('--slide-w', w + 'px');
+    const activeIdx = Math.max(0, G.CLASS_ORDER.indexOf(selectedClass));
+    const n = cards.length;
+    const sideShift = w * sideShiftMul;
+    let activeH = 0, sideH = 0;
+    for (let i = 0; i < n; i++) {
+      const card = cards[i];
+      const off = shortestSlideOffset(i, activeIdx, n);
+      const isActive = off === 0;
+      const absOff = Math.abs(off);
+      const scale = isActive ? 1 : sideScale * (absOff > 1 ? 0.86 : 1);
+      card.style.transform = 'translate(-50%, -50%) translateX(' + (off * sideShift).toFixed(1) + 'px) scale(' + scale.toFixed(3) + ')';
+      card.style.zIndex = String(isActive ? 5 : (off < 0 ? 3 : 2));
+      // with 4 ships show the active card plus its two neighbours (far cards cycle around)
+      const hidden = (hideSides && !isActive) || absOff > 1;
+      card.style.opacity = hidden ? '0' : (isActive ? '1' : '0.82');
+      card.style.visibility = hidden ? 'hidden' : 'visible';
+      card.style.pointerEvents = hidden ? 'none' : 'auto';
+      card.style.filter = isActive ? 'none' : 'saturate(0.82) brightness(0.86)';
+      card.classList.toggle('is-slide-active', isActive);
+      const h = card.offsetHeight || 0;
+      if (isActive) activeH = h;
+      else sideH = Math.max(sideH, h * scale);
+    }
+    track.style.height = Math.ceil(Math.max(activeH, sideH + 14)) + 'px';
+    // Park the arrow buttons just outside the side cards (or at the stage edge on phones).
+    if (dom.shipSlider) {
+      const half = (track.clientWidth || dom.shipSlider.clientWidth) * 0.5;
+      const outer = sideShift + (w * sideScale) * 0.5;
+      const arrowSize = vw <= 560 ? 40 : 48;
+      const edge = hideSides ? 0 : Math.max(-6, Math.min(72, half - outer - arrowSize - 10));
+      dom.shipSlider.style.setProperty('--arrow-edge', edge.toFixed(1) + 'px');
+    }
+    if (!animate) {
+      // Enable transitions only after the first (un-animated) placement has painted.
+      requestAnimationFrame(() => { if (dom.shipCards) dom.shipCards.classList.add('is-anim'); });
+    }
+  }
+
+  function renderSliderDots() {
+    if (!dom.shipDots) return;
+    if (!dom.shipDots.children.length) {
+      dom.shipDots.innerHTML = G.CLASS_ORDER.map((id) =>
+        '<button type="button" class="ship-dot" data-class="' + id + '" aria-label="เลือก ' + G.CLASSES[id].name + '"></button>'
+      ).join('');
+    }
+    dom.shipDots.querySelectorAll('.ship-dot').forEach((b) => {
+      const on = b.getAttribute('data-class') === selectedClass;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+
+  function updateRivalPreview() {
+    const rd = G.CLASSES[rivalClass];
+    if (!dom.rivalPreview || !rd) return;
+    dom.rivalPreview.textContent = rd.id === 'dutchie'
+      ? 'คู่แข่ง: ' + rd.name + ' (' + rd.en + ') · ราตรีผีสิง'
+      : (rd.id === 'dutchman'
+        ? 'คู่แข่ง: Flying Dutchman (' + rd.en + ') · ราตรีผีสิง'
+        : 'คู่แข่ง: Corsair ' + rd.name + ' (' + rd.en + ')');
+  }
+
+  // Update card selection states in place (keeps the DOM alive so the slider glides smoothly).
+  function syncMenuCards() {
+    if (dom.shipCards) {
+      dom.shipCards.querySelectorAll('.ship-card').forEach((el) => {
+        const id = el.getAttribute('data-class');
+        const sel = id === selectedClass;
+        el.classList.toggle('is-selected', sel);
+        el.setAttribute('aria-pressed', sel ? 'true' : 'false');
+        const chk = el.querySelector('.sc-check');
+        if (chk) chk.textContent = sel ? '✓' : String(G.CLASS_ORDER.indexOf(id) + 1);
+      });
+    }
+    updateRivalPreview();
+    renderSliderDots();
+    layoutShipSlider(true);
+  }
+
   function renderMenuCards() {
+    dom.shipCards.classList.remove('is-anim');
     dom.shipCards.innerHTML = G.CLASS_ORDER.map((id, i) => shipCardHTML(id, i)).join('');
     dom.shipCards.querySelectorAll('.ship-card').forEach((el) => {
       el.addEventListener('click', () => {
+        if (performance.now() < suppressSlideClickUntil) return;
         AM.Audio.unlock();
         selectClass(el.getAttribute('data-class'));
       });
     });
-    const rd = G.CLASSES[rivalClass];
-    if (dom.rivalPreview) dom.rivalPreview.textContent = 'คู่แข่ง: Corsair ' + rd.name + ' (' + rd.en + ')';
+    refreshCardPreviews();
+    updateRivalPreview();
+    if (dom.shipDots) dom.shipDots.innerHTML = '';
+    renderSliderDots();
+    layoutShipSlider(false);
   }
 
   function selectClass(id, silent) {
     if (!G.CLASSES[id] || id === selectedClass) return;
     selectedClass = id;
     chooseRival();
-    renderMenuCards();
     if (phase === 'menu') {
+      syncMenuCards();
       sim.reset(selectedClass, rivalClass);
       attachShipVisuals();
       clearWorldFx();
+    } else {
+      renderMenuCards();
     }
     if (!silent) AM.Audio.play.ui();
   }
@@ -590,7 +746,7 @@
     scheduled.length = 0;
     for (let i = 0; i < funnelAcc.length; i++) funnelAcc[i] = 0;
     for (let i = 0; i < wakeAcc.length; i++) wakeAcc[i] = 0;
-    for (let i = 0; i < MAX_SHIPS; i++) { burnAcc[i] = 0; damageAcc[i] = 0; sinkAcc[i] = 0; slowAcc[i] = 0; }
+    for (let i = 0; i < MAX_SHIPS; i++) { burnAcc[i] = 0; damageAcc[i] = 0; sinkAcc[i] = 0; slowAcc[i] = 0; ghostAcc[i] = 0; }
     playerHitFlash = 0; dom.fxHit.style.opacity = 0;
     announceUntil = 0; dom.announce.classList.remove('is-visible');
     cam.shake = 0; hitstop = 0; slowmoT = 0;
@@ -606,7 +762,9 @@
     dom.hudPName.textContent = p.def.name;
     dom.hudPSub.textContent = p.def.en;
     dom.hudEName.textContent = e.def.name;
-    dom.hudESub.textContent = mp.active ? (((opp && opp.nick) || 'RIVAL') + ' · ' + e.def.en) : ('CORSAIR · ' + e.def.en);
+    dom.hudPName.parentElement.classList.toggle('is-long', p.def.name.length > 17);
+    dom.hudEName.parentElement.classList.toggle('is-long', e.def.name.length > 17);
+    dom.hudESub.textContent = mp.active ? (((opp && opp.nick) || 'RIVAL') + ' · ' + e.def.en) : (((e.classId === 'dutchman' || e.classId === 'dutchie') ? 'GHOST SHIP · ' : 'CORSAIR · ') + e.def.en);
     dom.skillName.textContent = p.def.skillName;
     dom.skillTh.textContent = p.def.skillTh;
     dom.passiveLine.textContent = p.def.passiveText;
@@ -831,9 +989,9 @@
     for (let h = 0; h < n; h++) {
       if (h === me) continue;
       const pl = list[h];
-      out.push(pl && G.CLASSES[pl.cls] ? pl.cls : 'bulwark');
+      out.push(pl && G.CLASSES[pl.cls] ? pl.cls : 'merry');
     }
-    if (out.length < 2) out.push(myCls === 'bulwark' ? 'mail' : 'bulwark');
+    if (out.length < 2) out.push(myCls === 'merry' ? 'mail' : 'merry');
     return out;
   }
 
@@ -1170,6 +1328,7 @@
         mpSetClass(el.getAttribute('data-class'));
       });
     });
+    refreshCardPreviews();
     const label = dom.btnMpReady.querySelector('span');
     if (label) label.textContent = mp.myReady ? 'ยกเลิกพร้อม' : 'พร้อม!';
     dom.btnMpReady.classList.toggle('is-ready-on', mp.myReady);
@@ -1241,7 +1400,7 @@
   function mpHostBeginMatch() {
     if (mp.role !== 'host' || !mp.room || !mp.room.isConnected()) return;
     if (mp.players.length < 2) { mpHostGoLobby('ต้องมีผู้เล่นอย่างน้อย 2 คน — รอเพื่อนเข้าห้องก่อนแล้วค่อยเริ่ม'); return; }
-    const roster = mp.players.map((p, i) => ({ nick: p.nick, cls: G.CLASSES[p.cls] ? p.cls : (i === 0 ? 'mail' : 'bulwark') }));
+    const roster = mp.players.map((p, i) => ({ nick: p.nick, cls: G.CLASSES[p.cls] ? p.cls : (i === 0 ? 'mail' : 'merry') }));
     mp.matchPlayers = roster;
     mp.cidMatch = {};
     for (let i = 1; i < mp.players.length; i++) {
@@ -1269,7 +1428,7 @@
     mpComputeOrder(n, mp.myIdx);
     const classes = mp.order.map((h, li) => {
       const pl = mp.matchPlayers[h];
-      return (pl && G.CLASSES[pl.cls]) ? pl.cls : (li === 0 ? 'mail' : 'bulwark');
+      return (pl && G.CLASSES[pl.cls]) ? pl.cls : (li === 0 ? 'mail' : 'merry');
     });
     clearTimeout(mp.startTimer); mp.startTimer = null;
     mp.inMatch = true; mp.rematchPending = false; mp.confirmOpen = false; mp.busy = false; mp.lobbyNotice = '';
@@ -1626,6 +1785,10 @@
     AM.Audio.unlock();
     if (typing && code !== 'Escape') return;
 
+    // day/night + weather hotkeys work in every phase (menu, lobby, battle, results)
+    if (code === 'KeyT') { skyCycleTime(); return; }
+    if (code === 'KeyR') { skyCycleWeather(); return; }
+
     if (phase === 'menu') {
       if (code === 'ArrowLeft' || code === 'KeyA') { cycleClass(-1); return; }
       if (code === 'ArrowRight' || code === 'KeyD') { cycleClass(1); return; }
@@ -1633,6 +1796,7 @@
       if (code === 'Digit2' || code === 'Numpad2') { selectClassByIndex(1); return; }
       if (code === 'Digit3' || code === 'Numpad3') { selectClassByIndex(2); return; }
       if (code === 'Digit4' || code === 'Numpad4') { selectClassByIndex(3); return; }
+      if (code === 'Digit5' || code === 'Numpad5') { selectClassByIndex(4); return; }
       if (code === 'Enter' || code === 'Space') { startMatch(); return; }
       if (code === 'KeyM') { toggleMute(); return; }
       return;
@@ -1648,6 +1812,7 @@
         if (code === 'Digit2' || code === 'Numpad2') { mpSetClass(G.CLASS_ORDER[1]); return; }
         if (code === 'Digit3' || code === 'Numpad3') { mpSetClass(G.CLASS_ORDER[2]); return; }
         if (code === 'Digit4' || code === 'Numpad4') { mpSetClass(G.CLASS_ORDER[3]); return; }
+        if (code === 'Digit5' || code === 'Numpad5') { mpSetClass(G.CLASS_ORDER[4]); return; }
       }
       return;
     }
@@ -1780,6 +1945,45 @@
       if (!btn) return;
       const idx = parseInt(btn.getAttribute('data-ammo'), 10);
       if (phase === 'fight' && idx >= 0) { pending.ammo = idx; AM.Audio.unlock(); }
+    });
+
+    // Ship-select slider: arrows, dots, horizontal swipe / drag + responsive relayout
+    if (dom.shipPrev) dom.shipPrev.addEventListener('click', () => { if (phase !== 'menu') return; AM.Audio.unlock(); cycleClass(-1); });
+    if (dom.shipNext) dom.shipNext.addEventListener('click', () => { if (phase !== 'menu') return; AM.Audio.unlock(); cycleClass(1); });
+    if (dom.shipDots) dom.shipDots.addEventListener('click', (e) => {
+      const dot = e.target.closest ? e.target.closest('.ship-dot') : null;
+      if (!dot || phase !== 'menu') return;
+      AM.Audio.unlock();
+      selectClass(dot.getAttribute('data-class'));
+    });
+    if (dom.shipSlider) {
+      let slideDown = false, slideX = 0, slideY = 0, slideMoved = false;
+      dom.shipSlider.addEventListener('pointerdown', (e) => {
+        if (phase !== 'menu') return;
+        if (e.target.closest && e.target.closest('.ship-slider-arrow')) return;
+        slideDown = true; slideMoved = false; slideX = e.clientX; slideY = e.clientY;
+      });
+      window.addEventListener('pointermove', (e) => {
+        if (!slideDown) return;
+        const dx = e.clientX - slideX, dy = e.clientY - slideY;
+        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) slideMoved = true;
+      }, { passive: true });
+      const endSlide = (e) => {
+        if (!slideDown) return;
+        slideDown = false;
+        const dx = e.clientX - slideX, dy = e.clientY - slideY;
+        if (slideMoved && Math.abs(dx) >= 38 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+          suppressSlideClickUntil = performance.now() + 340;
+          AM.Audio.unlock();
+          cycleClass(dx < 0 ? 1 : -1);
+        }
+        slideMoved = false;
+      };
+      window.addEventListener('pointerup', endSlide);
+      window.addEventListener('pointercancel', () => { slideDown = false; slideMoved = false; });
+    }
+    window.addEventListener('resize', () => {
+      if (phase === 'menu') layoutShipSlider(false);
     });
 
     // Multiplayer UI
@@ -2281,11 +2485,7 @@
             AM.Audio.play.perfect();
             spawnFloater('PERFECT!', s.x, s.y + 6.6, s.z, 'floater--perfect', { life: 1.0, vy: 2.4 });
           }
-          if (ev.forced) {
-            tryBubble(i, 'infernoFire', 'skill', 2, 1.5, 0.55, 2.6);
-          } else {
-            tryBubble(i, 'broadside', 'attack', 1, 1.4, idx === 0 ? 0.38 : 0.45, 1.8);
-          }
+          tryBubble(i, 'broadside', 'attack', 1, 1.4, idx === 0 ? 0.38 : 0.45, 1.8);
           break;
         }
         case 'fireBow': {
@@ -2492,10 +2692,12 @@
           const s = ev.ship, i = idxOf(s);
           const mat = shipMatrices[i];
           const isCurse = ev.id === 'curse';
-          const flashCol = hex(isCurse ? '#9ff3e9' : '#ffe1a0');
-          const sparkCol = hex(isCurse ? '#8cebe5' : '#ffd489');
-          const ringA = hex(isCurse ? '#c9fff6' : '#ffe9b0');
-          const ringB = hex(isCurse ? '#3f93c9' : '#e6a86a');
+          const isGhost = ev.id === 'maelstrom';
+          const isToonGhost = isGhost && s.classId === 'dutchie';
+          const flashCol = hex(isToonGhost ? '#f0ffb0' : (isGhost ? '#b6ffd6' : (isCurse ? '#9ff3e9' : '#ffe1a0')));
+          const sparkCol = hex(isToonGhost ? '#c6ff48' : (isGhost ? '#7dffb8' : (isCurse ? '#8cebe5' : '#ffd489')));
+          const ringA = hex(isToonGhost ? '#ecffa2' : (isGhost ? '#d8ffe8' : (isCurse ? '#c9fff6' : '#ffe9b0')));
+          const ringB = hex(isToonGhost ? '#5f9a22' : (isGhost ? '#1f8f6a' : (isCurse ? '#3f93c9' : '#e6a86a')));
           if (mat) {
             const wp = M.point(mat, [0.4, 4.0, 0]);
             sparks.push({ x: wp[0], y: wp[1], z: wp[2], vx: 0, vy: 0, vz: 0, age: 0, life: 0.5, size: 13, color: scaleC(flashCol, 1.4), drag: 0, grav: 0, flash: true });
@@ -2509,7 +2711,7 @@
           }
           cam.shake = Math.min(1.25, Math.max(cam.shake, 0.32));
           AM.Audio.play.skill();
-          const sCat = ev.id === 'express' ? 'skill_mail' : ev.id === 'ram' ? 'skill_bulwark' : ev.id === 'curse' ? 'skill_pearl' : 'skill_tempest';
+          const sCat = ev.id === 'express' ? 'skill_mail' : ev.id === 'ram' ? 'skill_merry' : ev.id === 'curse' ? 'skill_pearl' : (s.classId === 'dutchie' ? 'skill_dutchie' : 'skill_dutchman');
           showBubble(i, pickLine(sCat), 'skill', 3, 2.0);
           announce(s.def.skillName, 'gold small', 1.15);
           break;
@@ -2670,9 +2872,11 @@
           : oppName + ' (' + e.def.name + ') เป็นฝ่ายชนะ — กด Enter เพื่อขอสู้ใหม่อีกครั้ง!';
       }
     } else {
+      const eGhost = e.classId === 'dutchman' || e.classId === 'dutchie';
+      const eLabel = (eGhost ? '' : 'Corsair ') + e.def.name;
       dom.resultSub.textContent = win
-        ? 'ส่งจดหมายถึงเป้าหมายสำเร็จ! Corsair ' + e.def.name + ' ร่วงลงสู่ทะเลเมฆ'
-        : 'เรือของคุณถูกยิงร่วง Corsair ' + e.def.name + ' ยังครองท้องฟ้าอยู่ — ลองใหม่อีกครั้ง!';
+        ? 'ส่งจดหมายถึงเป้าหมายสำเร็จ! ' + eLabel + ' ร่วงลงสู่ทะเลเมฆ'
+        : 'เรือของคุณถูกยิงร่วง ' + eLabel + ' ยังครองท้องฟ้าอยู่ — ลองใหม่อีกครั้ง!';
       const rl = dom.btnRematch.querySelector('span');
       if (rl) rl.textContent = 'สู้ใหม่อีกครั้ง';
       const cl = dom.btnChangeShip.querySelector('span');
@@ -2879,6 +3083,27 @@
                 color: steamCol, colorEnd: steamEnd
               });
             }
+          }
+        }
+        // Flying Dutchman / Flying Dutchman SpongeBob: ethereal emerald / neon-lime mist curling off the hull (stronger while the tide skill burns)
+        if (s.alive && (s.classId === 'dutchman' || s.classId === 'dutchie')) {
+          const toon = s.classId === 'dutchie';
+          const mael = s.buff.id === 'maelstrom' ? 1.65 : 1;
+          ghostAcc[i] += dt * (mpIsLobbyLike() ? 4.4 : (toon ? 8.8 : 7.6)) * mael;
+          while (ghostAcc[i] >= 1) {
+            ghostAcc[i] -= 1;
+            const lp = toon
+              ? [-6.0 + rndFx() * 12.8, 0.2 + rndFx() * 4.9, (rndFx() - 0.5) * 5.2]
+              : [-7.5 + rndFx() * 16.5, 0.4 + rndFx() * 5.2, (rndFx() - 0.5) * 5.4];
+            const wp = M.point(mat, lp);
+            const a = rndFx();
+            spawnPuff(wp[0], wp[1], wp[2], s.vx * 0.25 + (rndFx() - 0.5) * 0.5, 0.55 + rndFx() * 0.75, s.vz * 0.25 + (rndFx() - 0.5) * 0.5, {
+              life: 1.35 + rndFx() * 0.85, s0: 0.3 + rndFx() * 0.22, s1: (toon ? 1.3 : 1.45) + rndFx() * 0.75,
+              alpha: (0.26 + a * 0.2) * (mael > 1 ? 1.25 : 1), cell: rndFx() < 0.55 ? 2 : 0,
+              drag: 0.55, windMul: 0.45, lift: 0.5, swirl: 0.55, rotVel: 0.5,
+              color: toon ? mixC(C('#b6ff4a'), C('#ecffa2'), rndFx() * 0.5) : mixC(C('#8dffc8'), C('#d8ffee'), rndFx() * 0.5),
+              colorEnd: toon ? C('#3f8f3a') : C('#1e8f78'), fadeIn: 0.12, fadePow: 1.05
+            });
           }
         }
         // burning status FX
@@ -3111,15 +3336,16 @@
       f.el.style.opacity = alpha.toFixed(3);
     }
     updateNameTags();
-    // sun bloom
-    const sf = V.dot(SUN_DIR, state.fwd);
+    // sun / moon bloom (follows the animated sun & moon direction, dimmed by clouds and weather)
+    const sunDir = ENV.sunDir;
+    const sf = V.dot(sunDir, state.fwd);
     if (sf > 0.1) {
-      const nx = V.dot(SUN_DIR, state.right) / (sf * state.aspect * state.tanHalf);
-      const ny = V.dot(SUN_DIR, state.up) / (sf * state.tanHalf);
+      const nx = V.dot(sunDir, state.right) / (sf * state.aspect * state.tanHalf);
+      const ny = V.dot(sunDir, state.up) / (sf * state.tanHalf);
       const sx = (nx * 0.5 + 0.5) * state.width;
       const sy = (1 - (ny * 0.5 + 0.5)) * state.height;
       const edge = Math.max(Math.abs(nx), Math.abs(ny));
-      const vis = smoothstep(0.1, 0.42, sf) * (1 - smoothstep(1.05, 1.7, edge)) * 0.5;
+      const vis = smoothstep(0.1, 0.42, sf) * (1 - smoothstep(1.05, 1.7, edge)) * clamp(ENV.sunBloom * 1.45, 0.05, 0.72);
       dom.sunBloom.style.transform = 'translate(' + sx.toFixed(1) + 'px,' + sy.toFixed(1) + 'px) translate(-50%,-50%) scale(' + (1 + 0.05 * Math.sin(state.t * 0.5)).toFixed(3) + ')';
       dom.sunBloom.style.opacity = vis.toFixed(3);
     } else {
@@ -3192,9 +3418,8 @@
       let st = '';
       if (s.alive) {
         if (s.buff.id && s.buff.time > 0) {
-          const bk = s.buff.id === 'express' ? 'express' : s.buff.id === 'ram' ? 'ram' : 'inferno';
-          const bn = s.buff.id === 'express' ? 'EXPRESS' : s.buff.id === 'ram' ? 'BREAKER' : 'INFERNO';
-          st += '<b class="rv-chip rv-chip--' + bk + '">' + bn + '</b>';
+          const bm = buffChipMeta(s.buff.id, s);
+          st += '<b class="rv-chip rv-chip--' + bm.key + '">' + bm.rival + '</b>';
         }
         if (s.status.burn > 0) st += '<b class="rv-chip rv-chip--burn">BURN</b>';
         if (s.status.slow > 0) st += '<b class="rv-chip rv-chip--slow">SLOW</b>';
@@ -3202,6 +3427,17 @@
       }
       if (st !== ui.lastSt) { ui.lastSt = st; ui.st.innerHTML = st; }
     }
+  }
+
+  function buffChipMeta(id, s) {
+    if (id === 'express') return { key: 'express', rival: 'EXPRESS', name: 'EXPRESS MAIL' };
+    if (id === 'ram') return { key: 'ram', rival: 'MERRY RAM', name: 'MERRY RAM' };
+    if (id === 'curse') return { key: 'curse', rival: 'CURSED', name: 'CURSED TIDE' };
+    if (id === 'maelstrom') {
+      if (s && s.classId === 'dutchie') return { key: 'maelstrom', rival: 'BUBBLE', name: (s.def && s.def.skillName) || 'BUBBLE TIDE' };
+      return { key: 'maelstrom', rival: 'MAELSTROM', name: 'ABYSSAL TIDE' };
+    }
+    return { key: 'buff', rival: 'BUFF', name: 'BUFF' };
   }
 
   function renderAmmoRow() {
@@ -3237,9 +3473,8 @@
       let html = '';
       if (s.alive) {
         if (s.buff.id && s.buff.time > 0) {
-          const buffKey = s.buff.id === 'express' ? 'express' : s.buff.id === 'ram' ? 'ram' : 'inferno';
-          const nm = s.buff.id === 'express' ? 'EXPRESS' : s.buff.id === 'ram' ? 'CLOUDBREAKER' : 'INFERNO';
-          html += '<span class="st-chip st-chip--' + buffKey + '">' + nm + ' <b>' + s.buff.time.toFixed(1) + '</b></span>';
+          const bm = buffChipMeta(s.buff.id, s);
+          html += '<span class="st-chip st-chip--' + bm.key + '">' + bm.name + ' <b>' + s.buff.time.toFixed(1) + '</b></span>';
         }
         if (s.status.burn > 0) html += '<span class="st-chip st-chip--burn">BURN <b>' + s.status.burn.toFixed(1) + '</b></span>';
         if (s.status.slow > 0) html += '<span class="st-chip st-chip--slow">SLOW <b>' + s.status.slow.toFixed(1) + '</b></span>';
@@ -3431,7 +3666,6 @@
     const center = projectWorld(cw0[0], cw0[1], cw0[2]);
     if (!center) { dom.shipHints.classList.remove('is-visible'); return; }
 
-    const inferno = p.buff.id === 'inferno';
     const pending = [];
     for (let k = 0; k < HINT_SPECS.length; k++) {
       const spec = HINT_SPECS[k], ui = hintUI[spec.key];
@@ -3452,8 +3686,8 @@
       dx /= dl; dy /= dl;
 
       const firing = phase === 'fight' && (
-        (spec.key === 'port' && (keys.q || (inferno && keys.e))) ||
-        (spec.key === 'star' && (keys.e || (inferno && keys.q))) ||
+        (spec.key === 'port' && keys.q) ||
+        (spec.key === 'star' && keys.e) ||
         (spec.key === 'bow' && keys.space)
       );
       const cls = 'ship-hint ship-hint--' + spec.key + (firing ? ' is-fire' : '');
@@ -3499,6 +3733,152 @@
     dom.shipHints.classList.add('is-visible');
   }
 
+  /* ── Atmosphere: day/night cycle, weather & haunted spectral lock ── */
+
+  const skyUiCache = { key: '', hint: '', toastUntil: 0 };
+  let boltShownRef = null;
+
+  function showSkyToast(icon, title, sub, kind) {
+    if (!dom.skyToast) return;
+    dom.skyToast.className = 'sky-toast' + (kind ? ' sky-toast--' + kind : '');
+    dom.skyToast.innerHTML = '<span class="st-ico">' + icon + '</span><span class="st-copy"><b>' + title + '</b><small>' + sub + '</small></span>';
+    void dom.skyToast.offsetWidth;
+    dom.skyToast.classList.add('is-visible');
+    skyUiCache.toastUntil = state.t + 2.8;
+  }
+
+  function buildBoltSvg(bolt) {
+    if (!dom.lightningPath) return;
+    let s = (bolt.seed || 1) >>> 0;
+    const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+    let x = 60, y = 0, d = 'M' + x + ' ' + y;
+    const segs = 8;
+    for (let i = 1; i <= segs; i++) {
+      const ny = (i / segs) * 232;
+      x = 60 + (rnd() - 0.5) * 56 * (1 - i * 0.04);
+      d += ' L' + x.toFixed(1) + ' ' + ny.toFixed(1);
+      if (i === 3 || i === 5) {
+        const bx = x + (rnd() < 0.5 ? -1 : 1) * (26 + rnd() * 26);
+        const by = ny + 26 + rnd() * 24;
+        d += ' M' + x.toFixed(1) + ' ' + ny.toFixed(1) + ' L' + ((x + bx) * 0.5).toFixed(1) + ' ' + (ny + 14).toFixed(1) + ' L' + bx.toFixed(1) + ' ' + by.toFixed(1) + ' M' + x.toFixed(1) + ' ' + ny.toFixed(1);
+      }
+    }
+    dom.lightningPath.setAttribute('d', d);
+  }
+
+  function syncSkyDock(info, env) {
+    if (!dom.skyDock) return;
+    const key = info.phaseId + '|' + info.weatherId + '|' + info.clock;
+    if (skyUiCache.key !== key) {
+      skyUiCache.key = key;
+      if (dom.skyIcon) dom.skyIcon.textContent = info.phaseIcon;
+      if (dom.skyPhase) dom.skyPhase.textContent = info.phaseName;
+      if (dom.skyClock) dom.skyClock.textContent = info.clock + (info.locked ? ' · ล็อก' : '');
+      if (dom.skyWIcon) dom.skyWIcon.textContent = info.weatherIcon;
+      if (dom.skyWeather) dom.skyWeather.textContent = info.weatherName;
+      if (dom.skyWSub) dom.skyWSub.textContent = info.weatherEn;
+      app.dataset.skyPhase = info.phaseId;
+      app.dataset.weather = info.weatherId;
+      app.classList.toggle('is-haunted', !!info.locked);
+      dom.skyDock.classList.toggle('is-haunted', !!info.locked);
+      dom.skyTimeBtn.title = info.locked ? ghostShipLabel() + ' ตรึงเวลาไว้ที่ราตรีผีสิง (T)' : 'เปลี่ยนช่วงเวลา (T)';
+      dom.skyWeatherBtn.title = info.locked ? ghostShipLabel() + ' ตรึงพายุผีสิงไว้ (R)' : 'เปลี่ยนสภาพอากาศ (R)';
+      if (dom.skyTimeMini) {
+        dom.skyTimeMini.textContent = info.phaseIcon;
+        dom.skyTimeMini.title = info.phaseName + ' · ' + info.phaseEn + ' (T)';
+        dom.skyTimeMini.classList.toggle('is-haunted', !!info.locked);
+      }
+      if (dom.skyWeatherMini) {
+        dom.skyWeatherMini.textContent = info.weatherIcon;
+        dom.skyWeatherMini.title = info.weatherName + ' · ' + info.weatherEn + ' (R)';
+        dom.skyWeatherMini.classList.toggle('is-haunted', !!info.locked);
+      }
+    }
+    dom.skyDock.classList.toggle('is-transitioning', !!info.transitioning);
+    const hint = info.locked ? '👻 ' + ghostShipLabel() + ' ตรึงท้องฟ้าเป็นราตรีผีสิง' : 'T เปลี่ยนเวลา · R เปลี่ยนอากาศ';
+    if (skyUiCache.hint !== hint && dom.skyHint) { skyUiCache.hint = hint; dom.skyHint.textContent = hint; }
+    if (dom.weatherRain) dom.weatherRain.style.opacity = (clamp(env.rain * 0.44, 0, 0.6)).toFixed(3);
+    if (dom.weatherFog) dom.weatherFog.style.opacity = (clamp(env.fogHaze * 0.38 + (env.spectral ? 0.02 : 0), 0, 0.62)).toFixed(3);
+    const flash = clamp(atmo.flash * 0.72, 0, 1);
+    if (dom.fxLightning) {
+      dom.fxLightning.style.opacity = flash.toFixed(3);
+      dom.fxLightning.classList.toggle('is-green', !!env.spectral);
+    }
+    if (dom.lightningBolt) {
+      const bolt = atmo.bolt;
+      if (bolt) {
+        if (boltShownRef !== bolt) {
+          boltShownRef = bolt;
+          buildBoltSvg(bolt);
+          dom.lightningBolt.classList.add('is-on');
+          dom.lightningBolt.classList.toggle('is-green', bolt.color === 'green');
+          dom.lightningBolt.style.left = bolt.x.toFixed(1) + '%';
+          dom.lightningBolt.style.top = Math.max(-8, bolt.y - 32).toFixed(1) + '%';
+          dom.lightningBolt.style.transform = 'scaleX(' + (bolt.flip * bolt.scale).toFixed(2) + ') scaleY(' + bolt.scale.toFixed(2) + ')';
+        }
+        dom.lightningBolt.style.opacity = clamp(atmo.flash * 1.8, 0, 1).toFixed(3);
+      } else if (boltShownRef) {
+        boltShownRef = null;
+        dom.lightningBolt.classList.remove('is-on');
+        dom.lightningBolt.style.opacity = '0';
+      }
+    }
+    if (skyUiCache.toastUntil && state.t > skyUiCache.toastUntil && dom.skyToast) {
+      skyUiCache.toastUntil = 0;
+      dom.skyToast.classList.remove('is-visible');
+    }
+  }
+
+  function ghostShipInArena() {
+    return (sim && sim.ships && sim.ships.find((s) => s.classId === 'dutchman' || s.classId === 'dutchie')) || null;
+  }
+  function ghostShipLabel() {
+    const g = ghostShipInArena();
+    return g && g.classId === 'dutchie' ? 'Flying Dutchman SpongeBob' : 'Flying Dutchman';
+  }
+
+  function updateAtmosphere(dt) {
+    const forced = !!ghostShipInArena();
+    ENV = atmo.update(dt, forced);
+    WIND[0] = ENV.windX; WIND[2] = ENV.windZ;
+    syncSkyDock(atmo.info, ENV);
+  }
+
+  function skyCycleTime() {
+    AM.Audio.unlock();
+    const lab = atmo.cycleTime();
+    AM.Audio.play.ui();
+    if (atmo.info.locked) showSkyToast('🌕', 'ราตรีผีสิงถูกตรึงไว้', ghostShipLabel() + ' ครอบงำท้องฟ้า — เวลาจะเปลี่ยนหลังเรือผีออกไป', 'ghost');
+    return lab;
+  }
+
+  function skyCycleWeather() {
+    AM.Audio.unlock();
+    const w = atmo.cycleWeather();
+    AM.Audio.play.ui();
+    if (!w) {
+      showSkyToast('👻', 'พายุผีสิงถูกตรึงไว้', 'ถอด ' + ghostShipLabel() + ' ออกจากสนามก่อน จึงจะเปลี่ยนอากาศได้', 'ghost');
+      return null;
+    }
+    return w;
+  }
+
+  function initAtmosphereUI() {
+    if (dom.skyTimeBtn) dom.skyTimeBtn.addEventListener('click', () => skyCycleTime());
+    if (dom.skyWeatherBtn) dom.skyWeatherBtn.addEventListener('click', () => skyCycleWeather());
+    if (dom.skyTimeMini) dom.skyTimeMini.addEventListener('click', () => skyCycleTime());
+    if (dom.skyWeatherMini) dom.skyWeatherMini.addEventListener('click', () => skyCycleWeather());
+    atmo.onChange((info) => {
+      if (info.phaseId === 'haunted') {
+        showSkyToast('👻', ghostShipLabel() + ' ปรากฏ!', 'ท้องฟ้าเปลี่ยนเป็นราตรีผีสิง · พายุผีสิงพัดปกคลุมสนาม', 'ghost');
+      } else if (info.weatherId === 'spectral') {
+        showSkyToast(info.phaseIcon, info.phaseName + ' · ' + info.weatherName, info.phaseEn + ' · ' + info.weatherEn, 'ghost');
+      } else {
+        showSkyToast(info.weatherIcon, info.weatherName + ' · ' + info.phaseName, info.weatherEn + ' · ' + info.phaseEn, info.weatherId);
+      }
+    });
+  }
+
   /* ── GL render helpers ──────────────────────────────────── */
 
   function setU1(prog, name, v) { gl.uniform1f(prog.locU(name), v); }
@@ -3514,27 +3894,34 @@
   function lightingState() {
     const eyeDir = V.norm(V.sub(state.eye, [cam.tx, cam.ty, cam.tz]));
     const fillDir = V.norm(V.add(V.add(V.scale(eyeDir, 1.0), [0, 0.55, 0]), V.scale(state.right, -0.24)));
-    return { camPos: state.eye, fogStart: state.camDist + 8.0, fogDensity: FOG_DENSITY, fillDir };
+    const nightBoost = clamp(ENV.starAmt, 0, 1) * 0.28 + (ENV.spectral ? 0.38 : 0);
+    return {
+      camPos: state.eye,
+      fogStart: state.camDist + 8.0 - (ENV.fogHaze || 0) * 4.0,
+      fogDensity: ENV.fogDensity,
+      fillDir,
+      emissive: 2.15 + nightBoost
+    };
   }
 
   function setLitUniforms(prog, S, withEmissive) {
     setUMat(prog, 'uViewProj', state.viewProj);
     setU3(prog, 'uCamPos', S.camPos);
-    setU3(prog, 'uSunDir', SUN_DIR);
-    setU3(prog, 'uKeyDir', KEY_DIR);
-    setU3(prog, 'uKeyColor', KEY_COLOR);
-    setU3(prog, 'uSunColor', SUN_COLOR);
+    setU3(prog, 'uSunDir', ENV.sunDir);
+    setU3(prog, 'uKeyDir', ENV.keyDir);
+    setU3(prog, 'uKeyColor', ENV.keyColor);
+    setU3(prog, 'uSunColor', ENV.sunColor);
     setU3(prog, 'uFillDir', S.fillDir);
-    setU3(prog, 'uFillColor', FILL_COLOR);
-    setU3(prog, 'uAmbSky', AMB_SKY);
-    setU3(prog, 'uAmbGround', AMB_GROUND);
-    setU3(prog, 'uFogWarm', FOG_WARM);
-    setU3(prog, 'uFogCool', FOG_COOL);
+    setU3(prog, 'uFillColor', ENV.fillColor);
+    setU3(prog, 'uAmbSky', ENV.ambSky);
+    setU3(prog, 'uAmbGround', ENV.ambGround);
+    setU3(prog, 'uFogWarm', ENV.fogWarm);
+    setU3(prog, 'uFogCool', ENV.fogCool);
     setU3(prog, 'uTint', [1, 1, 1]);
     setU1(prog, 'uFogStart', S.fogStart);
     setU1(prog, 'uFogDensity', S.fogDensity);
-    setU1(prog, 'uExposure', EXPOSURE);
-    if (withEmissive) setU1(prog, 'uEmissive', 2.15);
+    setU1(prog, 'uExposure', ENV.exposure);
+    if (withEmissive) setU1(prog, 'uEmissive', S.emissive || 2.15);
   }
 
   function drawMesh(mesh, model) {
@@ -3565,16 +3952,22 @@
 
   function renderSky(t) {
     const prog = P.sky;
+    const sunDir = ENV.sunDir;
+    const sunRight = V.norm(V.cross(sunDir, [0, 1, 0]));
+    const sunUp = V.norm(V.cross(sunRight, sunDir));
     gl.useProgram(prog.program);
     setU3(prog, 'uFwd', state.fwd); setU3(prog, 'uRight', state.right); setU3(prog, 'uUp', state.up);
-    setU3(prog, 'uSunDir', SUN_DIR); setU3(prog, 'uSunRight', SUN_RIGHT); setU3(prog, 'uSunUp', SUN_UP);
+    setU3(prog, 'uSunDir', sunDir); setU3(prog, 'uSunRight', sunRight); setU3(prog, 'uSunUp', sunUp);
     setU1(prog, 'uTanHalf', state.tanHalf); setU1(prog, 'uAspect', state.aspect);
-    setU1(prog, 'uTime', t); setU1(prog, 'uExposure', EXPOSURE); setU1(prog, 'uSunRadius', SUN_RADIUS);
-    setU3(prog, 'uZenith', SKY.zenith); setU3(prog, 'uUpper', SKY.upper); setU3(prog, 'uMid', SKY.mid);
-    setU3(prog, 'uHorCool', SKY.horCool); setU3(prog, 'uHorWarm', SKY.horWarm);
-    setU3(prog, 'uSeaCool', SKY.seaCool); setU3(prog, 'uSeaWarm', SKY.seaWarm);
-    setU3(prog, 'uSunCore', SKY.sunCore); setU3(prog, 'uSunMid', SKY.sunMid); setU3(prog, 'uSunEdge', SKY.sunEdge);
-    setU3(prog, 'uCloudLitWarm', SKY.cloudLitWarm); setU3(prog, 'uCloudLitCool', SKY.cloudLitCool); setU3(prog, 'uCloudShade', SKY.cloudShade);
+    setU1(prog, 'uTime', t); setU1(prog, 'uExposure', ENV.exposure); setU1(prog, 'uSunRadius', ENV.sunRadius);
+    setU3(prog, 'uZenith', ENV.skyZenith); setU3(prog, 'uUpper', ENV.skyUpper); setU3(prog, 'uMid', ENV.skyMid);
+    setU3(prog, 'uHorCool', ENV.skyHorCool); setU3(prog, 'uHorWarm', ENV.skyHorWarm);
+    setU3(prog, 'uSeaCool', ENV.skySeaCool); setU3(prog, 'uSeaWarm', ENV.skySeaWarm);
+    setU3(prog, 'uSunCore', ENV.sunCore); setU3(prog, 'uSunMid', ENV.sunMid); setU3(prog, 'uSunEdge', ENV.sunEdge);
+    setU3(prog, 'uCloudLitWarm', ENV.cloudLitWarm); setU3(prog, 'uCloudLitCool', ENV.cloudLitCool); setU3(prog, 'uCloudShade', ENV.cloudShade);
+    setU1(prog, 'uStarAmt', ENV.starAmt); setU1(prog, 'uCloudCover', ENV.cloudCover);
+    setU1(prog, 'uLightning', ENV.lightningFlash); setU1(prog, 'uSpectral', ENV.spectral ? 1 : 0);
+    setU3(prog, 'uLightningColor', ENV.flashColor);
     gl.bindBuffer(gl.ARRAY_BUFFER, skyBuf);
     attrib(prog.locA('aPos'), 2, 8, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -3588,7 +3981,7 @@
       const c = world.clouds[i];
       let x, z, y;
       if (c.orbit) {
-        const ang = c.orbit.a0 + t * c.orbit.speed * 1.25;
+        const ang = c.orbit.a0 + t * c.orbit.speed * 1.25 * ENV.cloudSpeed;
         x = Math.sin(ang) * c.orbit.r; z = Math.cos(ang) * c.orbit.r;
         y = c.base[1] + Math.sin(t * c.bobSpeed + c.bobPhase) * c.bobAmp;
       } else {
@@ -3615,14 +4008,16 @@
       const x = b.pos[0] + Math.sin(t * 0.07 + b.phase) * 1.6;
       drawMesh(b.mesh, M.mulAll(M.t(x, y, b.pos[2]), M.ry(b.rot + Math.sin(t * 0.11 + b.phase) * 0.08), M.s(b.scale)));
     }
-    // birds
-    gl.bindBuffer(gl.ARRAY_BUFFER, world.birds.buffer);
-    const birdCount = world.birds.update(t);
-    if (birdCount > 0) {
-      const a = P.mesh.meshAttribs;
-      attrib(a.aPos, 3, 40, 0); attrib(a.aNormal, 3, 40, 12); attrib(a.aColor, 3, 40, 24); attrib(a.aGlow, 1, 40, 36);
-      setUMat(P.mesh, 'uModel', M.ident());
-      gl.drawArrays(gl.TRIANGLES, 0, birdCount);
+    // birds (stay in their nests during storms, heavy rain and spectral nights)
+    if (ENV.birdAmt > 0.08) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, world.birds.buffer);
+      const birdCount = world.birds.update(t);
+      if (birdCount > 0) {
+        const a = P.mesh.meshAttribs;
+        attrib(a.aPos, 3, 40, 0); attrib(a.aNormal, 3, 40, 12); attrib(a.aColor, 3, 40, 24); attrib(a.aGlow, 1, 40, 36);
+        setUMat(P.mesh, 'uModel', M.ident());
+        gl.drawArrays(gl.TRIANGLES, 0, birdCount);
+      }
     }
   }
 
@@ -3634,7 +4029,7 @@
       if (!vis || !mat) continue;
       const look = shipLooks[i];
       // CURSED TIDE: the cursed galleon glows with a cold ghost-fire aura while its buff is active
-      let baseTint = look.hullTint;
+      let baseTint = look.hullTint || [1, 1, 1];
       if (s.alive && s.buff.id === 'curse') {
         const pulse = 0.5 + 0.5 * Math.sin(t * 6.4 + i * 1.7);
         baseTint = [
@@ -3642,6 +4037,24 @@
           look.hullTint[1] * 0.98 + 0.05 + pulse * 0.05,
           look.hullTint[2] * 1.06 + 0.12 + pulse * 0.07
         ];
+      }
+      // Flying Dutchman / SpongeBob Dutchman: ever-present spectral aura (stronger while the tide skill is active)
+      if (s.alive && (s.classId === 'dutchman' || s.classId === 'dutchie')) {
+        const gp = 0.5 + 0.5 * Math.sin(t * 2.6 + i * 1.3);
+        const gm = s.buff.id === 'maelstrom' ? 1 : 0.4;
+        if (s.classId === 'dutchie') {
+          baseTint = [
+            look.hullTint[0] * (1.0 + 0.05 * gp * gm) + 0.01 * gm,
+            look.hullTint[1] * (1.0 + 0.09 * gp * gm) + 0.03 * gm,
+            look.hullTint[2] * (1 - 0.04 * gp * gm)
+          ];
+        } else {
+          baseTint = [
+            look.hullTint[0] * (1 - 0.05 * gp * gm),
+            look.hullTint[1] * (1.0 + 0.08 * gp * gm) + 0.02 * gm,
+            look.hullTint[2] * (1.0 + 0.05 * gp * gm) + 0.03 * gm
+          ];
+        }
       }
       // จังหวะ PERFECT: ตัวเรือสว่างวาบกระพริบเป็นจังหวะ (uTint > 1)
       const blink = i === 0 ? perfectWindowPulse(t) : 0;
@@ -3720,11 +4133,14 @@
 
   function drawCloudLayer(t, model, opacity, layer, tintWarm, tintCool) {
     const prog = P.cloud;
+    const speed = 0.75 + ENV.cloudSpeed * 0.35;
     setUMat(prog, 'uModel', model);
-    setU1(prog, 'uTime', t); setU1(prog, 'uExposure', EXPOSURE); setU1(prog, 'uOpacity', opacity);
-    setU1(prog, 'uLayer', layer); setU1(prog, 'uFogDensity', FOG_DENSITY);
-    setU3(prog, 'uCamPos', state.eye); setU3(prog, 'uSunDir', SUN_DIR);
-    setU3(prog, 'uFogWarm', FOG_WARM); setU3(prog, 'uFogCool', FOG_COOL);
+    setU1(prog, 'uTime', t * speed); setU1(prog, 'uExposure', ENV.exposure); setU1(prog, 'uOpacity', opacity);
+    setU1(prog, 'uLayer', layer); setU1(prog, 'uFogDensity', ENV.fogDensity);
+    setU1(prog, 'uLightning', ENV.lightningFlash);
+    setU3(prog, 'uLightningColor', ENV.flashColor);
+    setU3(prog, 'uCamPos', state.eye); setU3(prog, 'uSunDir', ENV.sunDir);
+    setU3(prog, 'uFogWarm', ENV.fogWarm); setU3(prog, 'uFogCool', ENV.fogCool);
     setU3(prog, 'uTintWarm', tintWarm); setU3(prog, 'uTintCool', tintCool);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, textures.cloud);
@@ -3739,8 +4155,8 @@
     setUMat(P.cloud, 'uViewProj', state.viewProj);
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false); gl.disable(gl.CULL_FACE);
-    drawCloudLayer(t, M.mulAll(M.t(0, -8.05, 0), M.s(440, 1, 440)), 0.94, 1.0, C('#f1ad7c'), C('#9072bf'));
-    drawCloudLayer(t, M.mulAll(M.t(0, -6.5, 0), M.s(350, 1, 350)), 0.5, 1.9, C('#f9bd90'), C('#a688d2'));
+    drawCloudLayer(t, M.mulAll(M.t(0, -8.05, 0), M.s(440, 1, 440)), ENV.cloudOpacity1, 1.0, ENV.seaWarm1, ENV.seaCool1);
+    drawCloudLayer(t, M.mulAll(M.t(0, -6.5, 0), M.s(350, 1, 350)), ENV.cloudOpacity2, 1.9, ENV.seaWarm2, ENV.seaCool2);
     gl.depthMask(true); gl.disable(gl.BLEND);
   }
 
@@ -3748,11 +4164,11 @@
     const prog = P.ribbon;
     gl.useProgram(prog.program);
     setUMat(prog, 'uViewProj', state.viewProj);
-    setU3(prog, 'uCamPos', state.eye); setU3(prog, 'uSunDir', SUN_DIR);
-    setU3(prog, 'uFogWarm', FOG_WARM); setU3(prog, 'uFogCool', FOG_COOL);
-    setU3(prog, 'uColA', C('#82bce0')); setU3(prog, 'uColB', C('#f8f6ff'));
-    setU1(prog, 'uTime', t); setU1(prog, 'uExposure', EXPOSURE);
-    setU1(prog, 'uFogDensity', FOG_DENSITY); setU1(prog, 'uFogStart', S.fogStart);
+    setU3(prog, 'uCamPos', state.eye); setU3(prog, 'uSunDir', ENV.sunDir);
+    setU3(prog, 'uFogWarm', ENV.fogWarm); setU3(prog, 'uFogCool', ENV.fogCool);
+    setU3(prog, 'uColA', ENV.waterA); setU3(prog, 'uColB', ENV.waterB);
+    setU1(prog, 'uTime', t); setU1(prog, 'uExposure', ENV.exposure);
+    setU1(prog, 'uFogDensity', ENV.fogDensity); setU1(prog, 'uFogStart', S.fogStart);
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false); gl.disable(gl.CULL_FACE);
     const la = prog.locA('aPos'), lu = prog.locA('aUv');
@@ -3787,15 +4203,38 @@
   function renderSprites(t, S) {
     const eye = state.eye;
     spriteItems.length = 0;
-    // soft wisps
+    // soft wisps — tinted by the living sky (warm by day, cool silver at night, emerald in spectral weather)
+    const wispMix = clamp(ENV.wispAmount, 0, 1);
+    const wispAlpha = ENV.wispAlpha;
     for (let i = 0; i < world.wisps.length; i++) {
       const w = world.wisps[i], ph = w.phase;
       const pulse = 1 + w.pulse * Math.sin(t * w.speed * 1.4 + ph * 2.0);
-      const x = w.pos[0] + Math.sin(t * w.speed * 0.32 + ph) * 2.2;
+      const x = w.pos[0] + Math.sin(t * w.speed * 0.32 + ph) * 2.2 + Math.sin(t * 0.05 + ph) * ENV.windX * 1.4;
       const y = w.pos[1] + Math.sin(t * w.speed + ph) * 0.35;
-      const z = w.pos[2] + Math.cos(t * w.speed * 0.27 + ph) * 1.4;
+      const z = w.pos[2] + Math.cos(t * w.speed * 0.27 + ph) * 1.4 + Math.cos(t * 0.04 + ph * 1.3) * ENV.windZ * 1.4;
       const dx = x - eye[0], dy = y - eye[1], dz = z - eye[2];
-      spriteItems.push({ d2: dx * dx + dy * dy + dz * dz, x, y, z, size: w.size * pulse, rot: w.rot + t * w.spin, color: w.color, alpha: w.alpha * (0.9 + 0.1 * Math.sin(t * 0.23 + ph)), cell: w.cell });
+      const col = mixC(w.color, ENV.wispTint, wispMix);
+      spriteItems.push({ d2: dx * dx + dy * dy + dz * dz, x, y, z, size: w.size * pulse, rot: w.rot + t * w.spin, color: col, alpha: clamp(w.alpha * wispAlpha * (0.9 + 0.1 * Math.sin(t * 0.23 + ph)), 0, 1), cell: w.cell });
+    }
+    // weather fog banks & ghost mist rolling between camera and the ships (dense fog / spectral storm)
+    const fogBank = clamp((ENV.fogHaze || 0) * 0.56 + (ENV.spectral ? 0.02 : 0), 0, 0.72);
+    if (fogBank > 0.03) {
+      const fx = cam.tx, fy = cam.ty, fz = cam.tz;
+      const fogCol = ENV.spectral ? mixC(ENV.fogCool, C('#55cfa2'), 0.28) : mixC(ENV.fogCool, ENV.fogWarm, 0.5);
+      const nBanks = ENV.spectral ? 11 : 14;
+      for (let k = 0; k < nBanks; k++) {
+        const a = k * 2.399 + t * (0.018 + (k % 3) * 0.006) * (k % 2 ? 1 : -1);
+        const rad = 8 + (k % 5) * 5.5;
+        const x = fx + Math.cos(a) * rad + Math.sin(t * 0.11 + k) * 2.5;
+        const z = fz + Math.sin(a) * rad * 0.85 + Math.cos(t * 0.09 + k * 1.7) * 2.5;
+        const y = fy - 2.6 + (k % 4) * 1.5 + Math.sin(t * 0.21 + k * 2.1) * 0.45;
+        const dx = x - eye[0], dy = y - eye[1], dz = z - eye[2];
+        spriteItems.push({
+          d2: dx * dx + dy * dy + dz * dz + 40, x, y, z,
+          size: (ENV.spectral ? 11 : 13) + (k % 4) * 4.0, rot: k * 0.7 + Math.sin(t * 0.13 + k) * 0.3,
+          color: fogCol, alpha: clamp(fogBank * (0.22 + 0.08 * Math.sin(t * 0.27 + k * 1.3)), 0, 0.5), cell: k % 2 ? 2 : 3
+        });
+      }
     }
     // waterfall mist
     for (let i = 0; i < islands.length; i++) {
@@ -3805,7 +4244,8 @@
         const m = isl.wfMist[k];
         const p = M.point(isl._model, m.local);
         const dx = p[0] - eye[0], dy = p[1] - eye[1], dz = p[2] - eye[2];
-        spriteItems.push({ d2: dx * dx + dy * dy + dz * dz, x: p[0], y: p[1], z: p[2], size: m.size * (1 + 0.15 * Math.sin(t * 0.9 + m.phase)), rot: 0.2 + Math.sin(t * 0.2 + m.phase) * 0.25, color: C('#e9e2f6'), alpha: m.alpha * (0.85 + 0.15 * Math.sin(t * 0.8 + m.phase)), cell: k % 2 ? 2 : 3 });
+        const mcol = mixC(C('#e9e2f6'), ENV.wispTint, wispMix * 0.5);
+        spriteItems.push({ d2: dx * dx + dy * dy + dz * dz, x: p[0], y: p[1], z: p[2], size: m.size * (1 + 0.15 * Math.sin(t * 0.9 + m.phase)), rot: 0.2 + Math.sin(t * 0.2 + m.phase) * 0.25, color: mcol, alpha: m.alpha * (0.85 + 0.15 * Math.sin(t * 0.8 + m.phase)), cell: k % 2 ? 2 : 3 });
       }
     }
     // smoke & fire puffs
@@ -3832,9 +4272,9 @@
     setUMat(P.sprite, 'uViewProj', state.viewProj);
     setU3(P.sprite, 'uCamRight', state.right); setU3(P.sprite, 'uCamUp', state.up);
     setU2(P.sprite, 'uGrid', 2, 2); setU1(P.sprite, 'uPad', 0.035);
-    setU3(P.sprite, 'uCamPos', eye); setU3(P.sprite, 'uSunDir', SUN_DIR);
-    setU3(P.sprite, 'uFogWarm', FOG_WARM); setU3(P.sprite, 'uFogCool', FOG_COOL);
-    setU1(P.sprite, 'uFogDensity', FOG_DENSITY); setU1(P.sprite, 'uExposure', EXPOSURE); setU1(P.sprite, 'uFogStart', S.fogStart);
+    setU3(P.sprite, 'uCamPos', eye); setU3(P.sprite, 'uSunDir', ENV.sunDir);
+    setU3(P.sprite, 'uFogWarm', ENV.fogWarm); setU3(P.sprite, 'uFogCool', ENV.fogCool);
+    setU1(P.sprite, 'uFogDensity', ENV.fogDensity); setU1(P.sprite, 'uExposure', ENV.exposure); setU1(P.sprite, 'uFogStart', S.fogStart);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, textures.puff);
     gl.uniform1i(P.sprite.locU('uTex'), 0);
@@ -3866,6 +4306,28 @@
         const p = M.point(mat, g.local);
         add(p[0], p[1], p[2], g.size * 0.82, mixC(g.color, glowCol, g.custom ? 0 : 0.5), g.alpha * 0.85 * flick(k + i * 3));
       }
+      // Flying Dutchman / SpongeBob Dutchman: large spectral aura + drifting souls that orbit the hull (always on, stronger during its skill)
+      if (s.classId === 'dutchman' || s.classId === 'dutchie') {
+        const toon = s.classId === 'dutchie';
+        const ap = 0.5 + 0.5 * Math.sin(t * 2.3 + i * 1.4);
+        const buffed = s.buff.id === 'maelstrom';
+        const auraCol = toon ? scaleC(C('#b7ff3a'), 1.05) : scaleC(C('#46e5a4'), 1.05);
+        const cA = M.point(mat, toon ? [0.5, 4.4, 0] : [0.3, 4.9, 0]);
+        add(cA[0], cA[1], cA[2], (toon ? 14.2 : 16.5) + ap * 2.4 + (buffed ? 3.5 : 0), auraCol, 0.11 + ap * 0.045 + (buffed ? 0.08 : 0));
+        const cB = M.point(mat, toon ? [-4.4, 2.8, 0] : [-4.6, 3.2, 0]);
+        add(cB[0], cB[1], cB[2], (toon ? 9.0 : 10.5) + ap * 1.6, toon ? scaleC(C('#d6ff68'), 1.05) : scaleC(C('#57f0b5'), 1.05), 0.11 + (buffed ? 0.07 : 0));
+        const cC = M.point(mat, toon ? [5.4, 2.0, 0] : [5.8, 1.8, 0]);
+        add(cC[0], cC[1], cC[2], (toon ? 7.4 : 8.0) + ap * 1.2, toon ? scaleC(C('#9dff3a'), 1.0) : scaleC(C('#3fd39b'), 1.0), 0.1 + (buffed ? 0.06 : 0));
+        for (let k = 0; k < 7; k++) {
+          const ang = t * (0.42 + (k % 3) * 0.09) * (k % 2 ? 1 : -1) + k * 1.87;
+          const lx = (toon ? 0.5 : 0) + Math.sin(ang) * (toon ? 5.2 + (k % 3) * 1.1 : 6.4 + (k % 3) * 1.5);
+          const lz = Math.cos(ang) * (toon ? 2.1 + (k % 2) * 0.8 : 2.3 + (k % 2) * 0.9);
+          const ly = 1.0 + ((k * 1.63 + t * (0.34 + (k % 3) * 0.08)) % (toon ? 4.6 : 5.4));
+          const p = M.point(mat, [lx, ly, lz]);
+          const tw = 0.55 + 0.45 * Math.sin(t * 3.1 + k * 2.1);
+          add(p[0], p[1], p[2], 1.15 + 0.45 * tw + (buffed ? 0.45 : 0), scaleC(toon ? C('#c6ff48') : C('#8dffc8'), 1.12), (0.28 + 0.28 * tw) * (buffed ? 1.3 : 1));
+        }
+      }
     }
     // islands
     for (let i = 0; i < islands.length; i++) {
@@ -3888,15 +4350,34 @@
         add(p[0], p[1], p[2], g.size * sc, g.color, g.alpha * flick(k + i));
       }
     }
-    // motes
+    // motes — tinted by atmosphere (golden dust by day, cyan/green fireflies at night, ghost embers in spectral weather)
+    const moteSize = ENV.moteSize || 0.9;
+    const moteAmt = clamp(ENV.moteAlpha * 1.55, 0, 1.2);
+    const moteCol = mixC(motes[0] ? motes[0].color : C('#ffcf88'), ENV.moteColor, 0.78);
     for (let i = 0; i < motes.length; i++) {
       const m = motes[i];
-      const ang = m.ang + t * m.speed;
+      const ang = m.ang + t * m.speed * (0.8 + (ENV.cloudSpeed - 1) * 0.25);
       const x = Math.sin(ang) * m.rad + Math.sin(t * 0.21 + m.phase) * 0.9;
       const z = Math.cos(ang) * m.rad * 0.92 + Math.cos(t * 0.17 + m.phase) * 0.8;
       const y = m.y + Math.sin(t * m.bobSpeed + m.bobPhase) * m.bob;
       const tw = 0.55 + 0.45 * Math.sin(t * m.twinkle + m.phase);
-      add(x, y, z, m.size, m.color, m.alpha * (0.3 + 0.7 * Math.max(0, tw)));
+      const c = mixC(m.color, moteCol, 0.82);
+      add(x, y, z, m.size * moteSize, c, clamp(m.alpha * (0.3 + 0.7 * Math.max(0, tw)) * moteAmt, 0, 0.9));
+    }
+    // spectral weather / storm: drifting ghost-fire embers around the battlefield
+    const emberAmt = ENV.ember || 0;
+    if (emberAmt > 0.03) {
+      const tc = ENV.spectral ? C('#7dffbc') : C('#ffd49a');
+      for (let k = 0; k < 26; k++) {
+        const ang = k * 2.399 + t * (0.08 + (k % 4) * 0.025) * (k % 2 ? 1 : -1);
+        const rad = 4.5 + (k % 7) * 2.8 + Math.sin(t * 0.4 + k) * 0.8;
+        const rise = ((k * 2.37 + t * (0.55 + (k % 3) * 0.22)) % 11);
+        const x = cam.tx + Math.cos(ang) * rad;
+        const z = cam.tz + Math.sin(ang) * rad * 0.86;
+        const y = FLIGHT_Y - 3.6 + rise + Math.sin(t * 1.3 + k * 1.7) * 0.35;
+        const tw = 0.45 + 0.55 * Math.sin(t * (2.4 + (k % 5) * 0.3) + k * 1.3);
+        add(x, y, z, 0.75 + (k % 4) * 0.22 + Math.max(0, tw) * 0.4, tc, clamp(emberAmt * (0.2 + 0.32 * Math.max(0, tw)), 0, 0.85));
+      }
     }
     // sparks & flashes
     for (let i = 0; i < sparks.length; i++) {
@@ -4000,10 +4481,10 @@
         const p = M.point(mat, [-2.0, 1.2, 0]);
         add(p[0], p[1], p[2], 5.2 + Math.sin(t * 4 + i) * 0.5, scaleC(C('#9a6ce6'), 1.1), 0.24);
       }
-      if (s.buff.id === 'ram' || s.buff.id === 'express' || s.buff.id === 'inferno') {
+      if (s.buff.id === 'ram' || s.buff.id === 'express' || s.buff.id === 'curse' || s.buff.id === 'maelstrom') {
         const p = M.point(mat, [0.4, 3.2, 0]);
-        const col = s.buff.id === 'express' ? C('#ffd67f') : s.buff.id === 'ram' ? C('#a9c7ff') : C('#ff8a4a');
-        add(p[0], p[1], p[2], 8.5 + Math.sin(t * 8 + i) * 1.0, scaleC(col, 1.3), 0.3);
+        const col = s.buff.id === 'express' ? C('#ffd67f') : s.buff.id === 'ram' ? C('#ffe3a0') : s.buff.id === 'maelstrom' ? C('#7dffbe') : C('#8ff0e8');
+        add(p[0], p[1], p[2], (s.buff.id === 'maelstrom' ? 11.5 : 8.5) + Math.sin(t * 8 + i) * 1.0, scaleC(col, 1.3), s.buff.id === 'maelstrom' ? 0.38 : 0.3);
       }
     }
     glowItems.sort((a, b) => b.d2 - a.d2);
@@ -4018,7 +4499,7 @@
     setUMat(P.glow, 'uViewProj', state.viewProj);
     setU3(P.glow, 'uCamRight', state.right); setU3(P.glow, 'uCamUp', state.up);
     setU2(P.glow, 'uGrid', 1, 1); setU1(P.glow, 'uPad', 0);
-    setU1(P.glow, 'uExposure', EXPOSURE);
+    setU1(P.glow, 'uExposure', ENV.exposure);
     setU3(P.glow, 'uCamPos', eye);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, textures.glow);
@@ -4035,6 +4516,54 @@
     gl.depthMask(true); gl.disable(gl.BLEND);
   }
 
+  /* ── 3D rain / sleet streaks ─────────────────────────────── */
+
+  function renderRain(t) {
+    const intensity = clamp(ENV.rain + Math.max(0, (ENV.ember || 0) - 0.5) * 0.08, 0, 1);
+    if (intensity <= 0.02) return;
+    const dt = Math.min(0.05, Math.max(0.001, state.dt || 0.016));
+    const cx = cam.tx, cy = cam.ty, cz = cam.tz;
+    const count = Math.min(RAIN_CAP, Math.floor(RAIN_CAP * intensity));
+    const wx = ENV.windX, wz = ENV.windZ;
+    const col = ENV.rainColor || [0.7, 0.82, 1.0];
+    const baseA = clamp(0.34 + intensity * 0.36, 0, 0.8);
+    const rx = state.right[0], ry = state.right[1], rz = state.right[2];
+    // precompute fall direction & half-width vector components (camera-facing)
+    let arr = rainBufData, w = 0;
+    for (let i = 0; i < count; i++) {
+      const d = rainDrops[i];
+      d.y -= d.speed * dt;
+      d.x += wx * 5.2 * dt; d.z += wz * 5.2 * dt;
+      if (d.y < -17) { d.y += 34; d.x = (rainRng() - 0.5) * 68 - (cx - cam.tx); d.z = (rainRng() - 0.5) * 68; }
+      if (d.x < -34) d.x += 68; else if (d.x > 34) d.x -= 68;
+      if (d.z < -34) d.z += 68; else if (d.z > 34) d.z -= 68;
+      const px = cx + d.x, py = cy + d.y, pz = cz + d.z;
+      const dx = wx * 0.16, dz = wz * 0.16, dy = -1.0;
+      const inv = 1 / Math.hypot(dx, dy, dz);
+      const ux = dx * inv * d.len, uy = dy * inv * d.len, uz = dz * inv * d.len;
+      const hw = d.width * (0.75 + intensity * 0.45);
+      const sx = rx * hw, sy = ry * hw, sz = rz * hw;
+      // six vertices: two triangles forming a tapered streak
+      arr[w++] = px - sx; arr[w++] = py - sy; arr[w++] = pz - sz; arr[w++] = col[0]; arr[w++] = col[1]; arr[w++] = col[2]; arr[w++] = baseA * 0.25 * d.a;
+      arr[w++] = px + sx; arr[w++] = py + sy; arr[w++] = pz + sz; arr[w++] = col[0]; arr[w++] = col[1]; arr[w++] = col[2]; arr[w++] = baseA * 0.25 * d.a;
+      arr[w++] = px + ux + sx * 0.25; arr[w++] = py + uy + sy * 0.25; arr[w++] = pz + uz + sz * 0.25; arr[w++] = col[0]; arr[w++] = col[1]; arr[w++] = col[2]; arr[w++] = baseA * d.a;
+      arr[w++] = px + sx; arr[w++] = py + sy; arr[w++] = pz + sz; arr[w++] = col[0]; arr[w++] = col[1]; arr[w++] = col[2]; arr[w++] = baseA * 0.25 * d.a;
+      arr[w++] = px + ux - sx * 0.25; arr[w++] = py + uy - sy * 0.25; arr[w++] = pz + uz - sz * 0.25; arr[w++] = col[0]; arr[w++] = col[1]; arr[w++] = col[2]; arr[w++] = baseA * d.a;
+      arr[w++] = px - sx; arr[w++] = py - sy; arr[w++] = pz - sz; arr[w++] = col[0]; arr[w++] = col[1]; arr[w++] = col[2]; arr[w++] = baseA * 0.25 * d.a;
+    }
+    if (w === 0) return;
+    gl.useProgram(P.rain.program);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false); gl.disable(gl.CULL_FACE);
+    setUMat(P.rain, 'uViewProj', state.viewProj);
+    gl.bindBuffer(gl.ARRAY_BUFFER, rainBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, rainBufData.subarray(0, w));
+    const pa = P.rain.locA('aPos'), ca = P.rain.locA('aColor'), aa = P.rain.locA('aAlpha');
+    attrib(pa, 3, 28, 0); attrib(ca, 3, 28, 12); attrib(aa, 1, 28, 24);
+    gl.drawArrays(gl.TRIANGLES, 0, w / 7);
+    gl.depthMask(true); gl.disable(gl.BLEND);
+  }
+
   function render() {
     const t = state.t;
     const S = lightingState();
@@ -4042,7 +4571,7 @@
     gl.disable(gl.CULL_FACE);
 
     gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.BLEND);
-    gl.clearColor(SKY.zenith[0], SKY.zenith[1], SKY.zenith[2], 1);
+    gl.clearColor(ENV.skyZenith[0], ENV.skyZenith[1], ENV.skyZenith[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     renderSky(t);
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
@@ -4055,6 +4584,7 @@
     renderWaterfalls(t, S);
     renderSprites(t, S);
     renderGlows(t);
+    renderRain(t);
   }
 
   /* ── Main loop ──────────────────────────────────────────── */
@@ -4073,6 +4603,7 @@
 
     if (phase !== 'paused') {
       state.t += dt;
+      updateAtmosphere(dt);
       stepSimulation(dt);
       computeShipMatrices();
       handleEvents();
@@ -4098,6 +4629,10 @@
   function initGame() {
     resize();
     buildWorld();
+
+    // Offscreen model previews for the menu/lobby ship cards (generated in the background from
+    // the real WebGL ships; cards show a CSS sky + emblem fallback until ready).
+    if (AM.ShipPreviews) AM.ShipPreviews.init(G, refreshCardPreviews);
 
     sim = G.createSimulation();
     chooseRival();
@@ -4125,6 +4660,8 @@
     dom.btnMute.classList.remove('is-muted');
     setPhase('menu');
     bindInput();
+    initAtmosphereUI();
+    updateAtmosphere(0);
     computeShipMatrices();
     updateCamera(0.016);
     updateVisuals(0.016);
@@ -4143,6 +4680,10 @@
       get perfectPulse() { return perfectWindowPulse(state.t); },
       cam, state, keys, pending, mp, touchInput,
       get touchUI() { return touchUI; },
+      get env() { return ENV; },
+      atmo, skyCycleTime, skyCycleWeather,
+      setTime(tod, instant) { atmo.setTime(tod, instant !== false); updateAtmosphere(0); },
+      setWeather(id, instant) { if (atmo.setWeather(id, {})) { if (instant !== false) atmo.wBlend = 1; updateAtmosphere(0); } },
       selectClass, startMatch, goToMenu, pauseGame, resumeGame,
       openMpScreen, mpCreateRoom, mpJoinRoom, mpSetClass, mpToggleReady, mpResultRematch, mpReturnToLobby,
       mpEnterLobby, mpHostBeginMatch, mpForfeitToLobby,
@@ -4166,6 +4707,7 @@
           left -= step; guard++;
         }
         computeShipMatrices();
+        updateAtmosphere(0.016);
         updateVisuals(0.016);
         updateCamera(0.016);
         updateWorldUI(0.016);
@@ -4217,6 +4759,7 @@
             }
           }
           state.t += dt;
+          updateAtmosphere(dt);
           computeShipMatrices();
           handleEvents();
           mpNetTick(dt);
@@ -4240,3 +4783,4 @@
     showFallback(err);
   }
 })();
+

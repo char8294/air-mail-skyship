@@ -1,0 +1,461 @@
+# ══════════════════════════════════════════════════════════════════════
+#  Flying Dutchman — ghost galleon, sculpted in Sculta-Pipe
+#  Sculta space: +X bow, +Y beam (starboard mirrored), +Z up
+#  (Sculta exports Y-up GLB: +X stays bow, +Z becomes game +Y up)
+#  Exported to models/flying_dutchman.glb and embedded into the game.
+# ══════════════════════════════════════════════════════════════════════
+smooth(34)
+
+# ── palette (sRGB values; Sculta converts to linear glTF factors) ──
+def c_abyss() = (0.09, 0.12, 0.13)
+def c_hull() = (0.20, 0.265, 0.24)
+def c_hull_dk() = (0.145, 0.195, 0.18)
+def c_wood() = (0.235, 0.29, 0.25)
+def c_wood_lt() = (0.31, 0.37, 0.31)
+def c_moss() = (0.28, 0.43, 0.34)
+def c_moss_lt() = (0.45, 0.62, 0.47)
+def c_rot() = (0.25, 0.22, 0.16)
+def c_rope() = (0.37, 0.36, 0.29)
+def c_iron() = (0.10, 0.13, 0.14)
+def c_verdigris() = (0.24, 0.50, 0.44)
+def c_barnacle() = (0.55, 0.65, 0.56)
+def c_bone() = (0.80, 0.82, 0.69)
+def c_bone_dk() = (0.48, 0.52, 0.42)
+def c_sail() = (0.16, 0.27, 0.26)
+def c_sail_dk() = (0.11, 0.19, 0.20)
+def c_sail_lt() = (0.23, 0.36, 0.33)
+def c_sail_patch() = (0.30, 0.42, 0.35)
+
+# ── small helpers ──
+def beam(a, b, r) = tube([a, b], r=r)
+def rope(a, b) = tube([a, b], r=0.045)
+def zig(xs) = [(a, 1) for a in xs] + [(a, -1) for a in xs]
+def zig2(xs) = [(a, b, 1) for (a, b) in xs] + [(a, b, -1) for (a, b) in xs]
+def rail_beams(xs) = [beam([x1, y1, 2.82], [x2, y2, 2.82], 0.07) for (x1, y1, x2, y2) in xs] + [beam([x1, -y1, 2.82], [x2, -y2, 2.82], 0.07) for (x1, y1, x2, y2) in xs]
+
+# ══════════════════════════════════════════════════════════════════════
+#  HULL  — one watertight loft, x = stern(-9.4) … bow(+9.6)
+# ══════════════════════════════════════════════════════════════════════
+# stations: [x, half-beam, deck z, keel z]
+ST = [
+  [-9.40, 0.42, 5.20, 1.10],
+  [-9.05, 1.05, 5.12, 0.25],
+  [-8.35, 1.78, 4.90, -0.45],
+  [-7.25, 2.28, 4.45, -0.95],
+  [-5.75, 2.55, 3.80, -1.30],
+  [-4.20, 2.68, 3.00, -1.55],
+  [-2.60, 2.74, 2.42, -1.72],
+  [-1.00, 2.74, 2.12, -1.82],
+  [ 0.60, 2.68, 1.98, -1.85],
+  [ 2.20, 2.52, 1.98, -1.80],
+  [ 3.80, 2.30, 2.10, -1.68],
+  [ 5.20, 2.00, 2.40, -1.46],
+  [ 6.40, 1.66, 2.82, -1.14],
+  [ 7.40, 1.30, 3.24, -0.72],
+  [ 8.30, 0.92, 3.66, -0.22],
+  [ 9.00, 0.52, 4.08, 0.46],
+  [ 9.60, 0.14, 4.56, 1.56]
+]
+PROF = [(0.0, 1.0), (0.17, 1.03), (0.40, 0.99), (0.66, 0.83), (0.87, 0.53)]
+REVPROF = [(0.87, -0.53), (0.66, -0.83), (0.40, -0.99), (0.17, -1.03), (0.0, -1.0)]
+def hring(x, b, deck, keel) = [(-(deck - f * (deck - keel)), b * w) for (f, w) in PROF] + [(-keel, 0.0)] + [(-(deck - f * (deck - keel)), b * w) for (f, w) in REVPROF]
+
+hull = loft([(x, hring(x, b, deck, keel)) for (x, b, deck, keel) in ST]) | rot(0, 90, 0) | mat("hull_wood", color=c_hull(), roughness=0.86)
+
+# extra planking strakes / wales running along the sides (broken segments follow sheer)
+WALEP = [(5.4, 1.98, 2.62, 3.8, 2.30, 2.40), (3.8, 2.30, 2.40, 1.8, 2.56, 2.24), (1.8, 2.56, 2.24, -0.8, 2.74, 2.32), (-0.8, 2.74, 2.32, -3.4, 2.72, 2.72), (-3.4, 2.72, 2.72, -6.2, 2.48, 3.70), (-6.2, 2.48, 3.70, -8.9, 1.2, 4.55)]
+WALES = [(5.4, -1.98, 2.62, 3.8, -2.30, 2.40), (3.8, -2.30, 2.40, 1.8, -2.56, 2.24), (1.8, -2.56, 2.24, -0.8, -2.74, 2.32), (-0.8, -2.74, 2.32, -3.4, -2.72, 2.72), (-3.4, -2.72, 2.72, -6.2, -2.48, 3.70), (-6.2, -2.48, 3.70, -8.9, -1.2, 4.55)]
+wales = [beam([ax, ay, az], [bx, by, bz], 0.14) for (ax, ay, az, bx, by, bz) in WALEP + WALES]
+# lower mossy wale
+WALE2P = [(6.1, 1.68, 2.12, 4.0, 2.12, 1.68), (4.0, 2.12, 1.68, 1.0, 2.38, 1.40), (1.0, 2.38, 1.40, -2.0, 2.44, 1.48), (-2.0, 2.44, 1.48, -5.0, 2.28, 2.00), (-5.0, 2.28, 2.00, -8.1, 1.6, 2.92)]
+WALE2S = [(6.1, -1.68, 2.12, 4.0, -2.12, 1.68), (4.0, -2.12, 1.68, 1.0, -2.38, 1.40), (1.0, -2.38, 1.40, -2.0, -2.44, 1.48), (-2.0, -2.44, 1.48, -5.0, -2.28, 2.00), (-5.0, -2.28, 2.00, -8.1, -1.6, 2.92)]
+wales2 = [beam([ax, ay, az], [bx, by, bz], 0.12) for (ax, ay, az, bx, by, bz) in WALE2P + WALE2S]
+wales_all = (wales + wales2) | mat("hull_moss", color=c_moss(), roughness=0.9)
+
+# ══════════════════════════════════════════════════════════════════════
+#  STERN CASTLE — tiered haunted quarterdeck with glowing galleries
+# ══════════════════════════════════════════════════════════════════════
+# hull top at stern already rises; build two stacked haunted decks
+cabin_lo = box(3.2, 4.0, 1.15) | move(-7.45, 0, 5.45) | mat("cabin_wood", color=c_hull_dk(), roughness=0.84)
+cabin_up = box(2.25, 3.3, 0.98) | move(-7.55, 0, 6.50) | mat("cabin_wood_dk", color=c_wood(), roughness=0.84)
+roof_lo = box(3.55, 4.35, 0.16) | move(-7.45, 0, 6.08) | mat("gallery_trim", color=c_rot(), roughness=0.8)
+roof_up = box(2.65, 3.7, 0.15) | move(-7.55, 0, 7.04) | mat("gallery_trim2", color=c_moss(), roughness=0.82)
+# stern wineglass transom flare (dark sloping box at very back)
+transom_base = box(0.42, 3.2, 1.3) | rot(0, -11, 0) | move(-8.95, 0, 5.2) | mat("transom", color=c_hull_dk(), roughness=0.85)
+
+# ornate cornice strips + moss trim
+trim1 = box(3.62, 4.46, 0.11) | move(-7.45, 0, 5.74) | mat("cornice1", color=c_verdigris(), roughness=0.72)
+trim2 = box(2.72, 3.8, 0.10) | move(-7.55, 0, 6.66) | mat("cornice2", color=c_verdigris(), roughness=0.72)
+trim3 = box(3.46, 4.22, 0.10) | move(-7.45, 0, 4.86) | mat("cornice3", color=c_moss_lt(), roughness=0.85)
+
+# gallery pilasters (vertical ribs on side & back)
+pil_lo = [box(0.16, 0.14, 1.12) | move(x, s * 2.03, 5.45) for (x, s) in zig([-8.65, -7.8, -6.95, -6.1])] | mat("pilaster", color=c_wood_lt(), roughness=0.8)
+pil_up = [box(0.14, 0.14, 0.95) | move(x, s * 1.68, 6.50) for (x, s) in zig([-8.35, -7.55, -6.75])] | mat("pilaster2", color=c_wood(), roughness=0.8)
+back_pil = [box(0.15, 0.16, 1.1) | move(-9.07, y, 5.45) for y in [-1.85, -1.1, -0.35, 0.35, 1.1, 1.85]] | mat("pilaster_b", color=c_wood_lt(), roughness=0.8)
+
+# glowing windows ── side rows (use arch = box + half disc via axis-y cylinder)
+# NOTE: boxes at y = ±2.03 (just outside cabin walls); disc rotated to face sideways
+def arch_side(x, y, z, w, h, d) = box(w, d, h) | move(x, y, z) | add(cyl(w * 0.5, d, segs=10, axis="y"), at=(x, y, z + h * 0.5))
+# lower tier side windows (3 per side)
+win_lo = [arch_side(x, s * 2.04, 5.12, 0.36, 0.52, 0.10) for (x, s) in zig([-8.22, -7.38, -6.52])] | mat("ghost_glass", color=(0.42, 1.0, 0.66), roughness=0.25, emissive=(0.16, 1.0, 0.5))
+# upper tier side windows (3 per side)
+win_up = [arch_side(x, s * 1.70, 6.22, 0.32, 0.44, 0.10) for (x, s) in zig([-8.0, -7.55, -7.1])] | mat("ghost_glass", color=(0.50, 1.0, 0.70), roughness=0.25, emissive=(0.2, 1.0, 0.55))
+
+# transom (back) glowing windows: facing -X, build boxes + axis-x discs, at x = -9.10
+def arch_back(y, z, w, h, d, x) = box(d, w, h) | move(x, y, z) | add(cyl(w * 0.5, d, segs=10, axis="x"), at=(x, y, z + h * 0.5))
+win_back = [arch_back(y, 5.0, 0.42, 0.6, 0.10, -9.06) for y in [-1.45, -0.5, 0.5, 1.45]] | mat("ghost_glass", color=(0.46, 1.0, 0.68), roughness=0.25, emissive=(0.18, 1.0, 0.52))
+win_back_up = [arch_back(y, 6.08, 0.36, 0.5, 0.10, -8.72) for y in [-0.95, 0.0, 0.95]] | mat("ghost_glass", color=(0.52, 1.0, 0.72), roughness=0.25, emissive=(0.2, 1.0, 0.55))
+# big central stern skull emblem (bone) above transom windows
+stern_skull = sphere(0.38, segs=12, rings=8) | scale(0.75, 1.0, 1.05) | move(-9.2, 0, 7.55) | mat("stern_bone", color=c_bone(), roughness=0.7)
+stern_eye_l = sphere(0.08, segs=8, rings=6) | move(-9.46, 0.14, 7.60) | mat("dutch_eyes", color=(0.5, 1.0, 0.7), emissive=(0.2, 1.0, 0.55))
+stern_eye_r = sphere(0.08, segs=8, rings=6) | move(-9.46, -0.14, 7.60) | mat("dutch_eyes", color=(0.5, 1.0, 0.7), emissive=(0.2, 1.0, 0.55))
+# stern lantern brackets
+brk_l = beam([-8.7, 1.75, 7.05], [-9.85, 2.15, 7.6], 0.09)
+brk_r = beam([-8.7, -1.75, 7.05], [-9.85, -2.15, 7.6], 0.09)
+brk_c = beam([-8.8, 0, 7.1], [-9.9, 0, 8.25], 0.09)
+brk_side_l = beam([-7.5, 2.08, 6.12], [-7.2, 2.65, 6.0], 0.08)
+brk_side_r = beam([-7.5, -2.08, 6.12], [-7.2, -2.65, 6.0], 0.08)
+brackets = [brk_l, brk_r, brk_c, brk_side_l, brk_side_r] | mat("iron_brackets", color=c_iron(), roughness=0.6, metallic=0.6)
+
+# stern roof rail posts
+ROOF_XY = [(-8.55, -1.7), (-8.55, -0.85), (-8.55, 0.0), (-8.55, 0.85), (-8.55, 1.7), (-7.55, -1.7), (-7.55, -0.85), (-7.55, 0.0), (-7.55, 0.85), (-7.55, 1.7), (-6.55, -1.7), (-6.55, -0.85), (-6.55, 0.0), (-6.55, 0.85), (-6.55, 1.7)]
+roof_posts = [box(0.12, 0.12, 0.6) | move(x, y, 7.42) for (x, y) in ROOF_XY] | mat("rail_wood", color=c_wood_lt(), roughness=0.82)
+roof_rails = [box(2.25, 0.12, 0.12) | move(-7.55, y, 7.72) for y in [-1.7, 1.7]] + [box(0.12, 3.45, 0.12) | move(x, 0, 7.72) for x in [-8.55, -6.55]] | mat("rail_wood2", color=c_moss(), roughness=0.86)
+
+# ══════════════════════════════════════════════════════════════════════
+#  DECK, RAILS, STEPS, HATCHES & GUNPORTS
+# ══════════════════════════════════════════════════════════════════════
+deckA = [box(0.84, 3.52, 0.10) | move(-2.55 + i * 0.88, 0, 2.12) for i in [0, 2, 4, 6, 8, 10]] | mat("deck_planks_a", color=(0.30, 0.28, 0.20), roughness=0.9)
+deckB = [box(0.84, 3.52, 0.10) | move(-2.55 + i * 0.88, 0, 2.12) for i in [1, 3, 5, 7, 9]] | mat("deck_planks_b", color=(0.24, 0.235, 0.17), roughness=0.92)
+# narrower fore-deck planks toward the bow
+deckF = [box(0.86, 2.66, 0.10) | move(5.3 + i * 0.88, 0, 2.36 + i * 0.18) for i in range(3)] | mat("deck_planks_fore", color=(0.28, 0.27, 0.19), roughness=0.9)
+# quarterdeck steps from main deck up to stern (x around -3.1 .. -4.2)
+steps = [box(0.46, 2.3, 0.24) | move(-2.9 - i * 0.42, 0, 2.2 + i * 0.26) | mat("steps", color=c_rot(), roughness=0.9) for i in range(4)]
+# forecastle step
+focsle = box(1.25, 2.25, 0.32) | move(6.45, 0, 2.68) | mat("fore_deck", color=c_rot(), roughness=0.88)
+# hatches / gratings
+hatch1 = box(1.1, 1.15, 0.12) | move(1.55, 0.0, 2.19) | mat("hatch_dark", color=c_abyss(), roughness=0.9)
+hatch_bars = [box(0.10, 1.0, 0.07) | move(1.12 + i * 0.29, 0, 2.27) for i in range(4)] | mat("hatch_bars", color=c_wood_lt(), roughness=0.8)
+# capstan
+capstan = cyl(0.3, 0.45, segs=10, at=(-1.35, 0, 2.45)) | mat("capstan", color=c_rot(), roughness=0.85)
+capstan_bars = [box(0.9, 0.08, 0.08) | rot(0, 0, a) | move(-1.35, 0, 2.66) for a in [0, 45, 90, 135]] | mat("capstan_bars", color=c_wood_lt(), roughness=0.8)
+
+# side rails: posts & a top rail following beam taper on main deck
+rail_specs = [(-3.0, 2.6), (-2.0, 2.68), (-1.0, 2.68), (0.0, 2.64), (1.0, 2.58), (2.0, 2.5), (3.0, 2.4), (4.0, 2.25), (5.0, 2.06), (5.9, 1.82)]
+rail_edges = [(-3.0, 2.43, -2.0, 2.51), (-2.0, 2.51, -1.0, 2.51), (-1.0, 2.51, 0.0, 2.47), (0.0, 2.47, 1.0, 2.41), (1.0, 2.41, 2.0, 2.33), (2.0, 2.33, 3.0, 2.23), (3.0, 2.23, 4.0, 2.08), (4.0, 2.08, 5.0, 1.89), (5.0, 1.89, 5.9, 1.65)]
+rail_posts = [box(0.11, 0.11, 0.72) | move(x, s * (b - 0.17), 2.42) for (x, b, s) in zig2(rail_specs)] | mat("bulwark_posts", color=c_wood(), roughness=0.85)
+rail_top = rail_beams(rail_edges) | mat("bulwark_top", color=c_moss(), roughness=0.8)
+# stern quarterdeck rail posts (around x -4.1 .. -5.7 at deck z 3.5+)
+q_rail_posts = [box(0.11, 0.11, 0.78) | move(x, s * 2.22, 3.9) for (x, s) in zig([-4.25, -5.0, -5.75])] | mat("q_posts", color=c_wood(), roughness=0.85)
+q_rail_top = [box(1.7, 0.12, 0.1) | move(-5.0, s * 2.22, 4.32) for s in [1, -1]] | mat("q_top", color=c_moss(), roughness=0.85)
+# forecastle rail
+f_rail_posts = [box(0.1, 0.1, 0.6) | move(x, s * 1.78, 3.12) for (x, s) in zig([6.05, 6.75, 7.35])] | mat("f_posts", color=c_wood(), roughness=0.85)
+
+# gunports along both sides: dark square + moss frame + little cannon barrel
+gun_xs = [-2.55, -1.25, 0.05, 1.35, 2.65, 3.9]
+# gunports as separate frame/inner parts (positioned slightly proud of curved hull)
+port_inner = [box(0.44, 0.08, 0.40) | move(x, s * (2.77 - abs(x) * 0.10), 1.55 + abs(x) * 0.035) for (x, s) in zig(gun_xs)] | mat("gunports", color=c_abyss(), roughness=0.95)
+port_frame = [box(0.58, 0.07, 0.54) | move(x, s * (2.73 - abs(x) * 0.10), 1.55 + abs(x) * 0.035) for (x, s) in zig(gun_xs)] | mat("gunframes", color=c_moss(), roughness=0.86)
+barrels = [cyl(0.11, 0.52, segs=8, axis=y, at=(x, s * (3.04 - abs(x) * 0.10), 1.55 + abs(x) * 0.035)) for (x, s) in zig(gun_xs)] | mat("cannons", color=c_iron(), roughness=0.55, metallic=0.5)
+
+
+# ══════════════════════════════════════════════════════════════════════
+#  MASTS, FIGHTING TOPS, YARDS & FINIALS
+# ══════════════════════════════════════════════════════════════════════
+# three masts: fore (x=4.55), main (x=0.35), mizzen (x=-4.15)
+mast_core = [
+  beam([0.35, 0, 1.95], [0.35, 0, 9.25], 0.30),
+  beam([0.35, 0, 8.95], [0.35, 0, 15.65], 0.21),
+  beam([0.35, 0, 15.45], [0.35, 0, 19.25], 0.12),
+  beam([4.55, 0, 2.25], [4.55, 0, 8.25], 0.27),
+  beam([4.55, 0, 8.0], [4.55, 0, 13.85], 0.19),
+  beam([4.55, 0, 13.65], [4.55, 0, 17.15], 0.11),
+  beam([-4.15, 0, 3.02], [-4.15, 0, 8.05], 0.23),
+  beam([-4.15, 0, 7.85], [-4.15, 0, 12.45], 0.16),
+  beam([-4.15, 0, 12.25], [-4.15, 0, 15.35], 0.09)
+] | mat("mast_wood", color=(0.21, 0.26, 0.22), roughness=0.86)
+
+mast_bands = [
+  cyl(0.36, 0.14, segs=10, at=(0.35, 0, 4.8)), cyl(0.34, 0.12, segs=10, at=(0.35, 0, 7.3)), cyl(0.25, 0.12, segs=10, at=(0.35, 0, 12.2)), cyl(0.17, 0.10, segs=10, at=(0.35, 0, 17.1)),
+  cyl(0.32, 0.12, segs=10, at=(4.55, 0, 4.6)), cyl(0.27, 0.12, segs=10, at=(4.55, 0, 10.7)), cyl(0.15, 0.10, segs=10, at=(4.55, 0, 15.2)),
+  cyl(0.27, 0.12, segs=10, at=(-4.15, 0, 5.4)), cyl(0.22, 0.12, segs=10, at=(-4.15, 0, 9.8)), cyl(0.13, 0.10, segs=10, at=(-4.15, 0, 13.5))
+] | mat("mast_bands", color=c_moss(), roughness=0.82)
+
+# fighting tops (platform discs) with low parapets
+tops = [
+  cyl(0.76, 0.14, segs=14, at=(0.35, 0, 9.27)), cyl(0.55, 0.12, segs=12, at=(0.35, 0, 15.67)),
+  cyl(0.68, 0.14, segs=14, at=(4.55, 0, 8.27)), cyl(0.48, 0.12, segs=12, at=(4.55, 0, 13.87)),
+  cyl(0.60, 0.14, segs=14, at=(-4.15, 0, 8.07)), cyl(0.42, 0.12, segs=12, at=(-4.15, 0, 12.47))
+] | mat("fighting_tops", color=(0.30, 0.24, 0.18), roughness=0.88)
+
+top_rails = [
+  # tiny parapet posts around the two lower tops
+  box(0.09, 0.09, 0.42) | move(0.35 + 0.62 * cos(a), 0.62 * sin(a), 9.55) for a in [0.0, 1.5708, 3.1416, 4.7124]
+] + [
+  box(0.09, 0.09, 0.42) | move(4.55 + 0.56 * cos(a), 0.56 * sin(a), 8.55) for a in [0.0, 1.5708, 3.1416, 4.7124]
+] + [
+  box(0.09, 0.09, 0.40) | move(-4.15 + 0.50 * cos(a), 0.50 * sin(a), 8.35) for a in [0.0, 1.5708, 3.1416, 4.7124]
+]
+top_rails_mesh = top_rails | mat("top_parapets", color=c_wood(), roughness=0.86)
+
+# yard arms (horizontal spars)
+yards = [
+  # main mast
+  beam([0.35, -4.15, 10.35], [0.35, 4.15, 10.35], 0.115),
+  beam([0.35, -3.35, 13.15], [0.35, 3.35, 13.15], 0.10),
+  beam([0.35, -2.35, 16.55], [0.35, 2.35, 16.55], 0.085),
+  # fore mast
+  beam([4.55, -3.55, 9.0], [4.55, 3.55, 9.0], 0.105),
+  beam([4.55, -2.85, 11.65], [4.55, 2.85, 11.65], 0.095),
+  beam([4.55, -1.95, 14.75], [4.55, 1.95, 14.75], 0.08),
+  # mizzen mast
+  beam([-4.15, -3.0, 10.1], [-4.15, 3.0, 10.1], 0.10),
+  beam([-4.15, -2.15, 12.65], [-4.15, 2.15, 12.65], 0.085),
+  # spanker gaff & boom (fore-and-aft sail on mizzen)
+  beam([-4.2, 0.0, 8.9], [-7.65, 0.0, 10.6], 0.10),
+  beam([-4.2, 0.0, 5.35], [-8.15, 0.0, 5.55], 0.11),
+  # bowsprit & jib boom
+  beam([8.15, 0, 4.15], [13.3, 0, 6.25], 0.20),
+  beam([12.55, 0, 5.95], [15.15, 0, 7.05], 0.11)
+] | mat("yards_spars", color=(0.24, 0.25, 0.20), roughness=0.86)
+
+# glowing ghost-fire orbs at mastheads
+mast_fire = [
+  sphere(0.18, segs=10, rings=6, at=(0.35, 0, 19.42)),
+  sphere(0.15, segs=10, rings=6, at=(4.55, 0, 17.32)),
+  sphere(0.13, segs=10, rings=6, at=(-4.15, 0, 15.52))
+] | mat("ghost_orb", color=(0.5, 1.0, 0.72), roughness=0.2, emissive=(0.2, 1.0, 0.55))
+mast_spikes = [
+  cone(0.07, 0.015, 0.75, segs=6, at=(0.35, 0, 19.85)),
+  cone(0.06, 0.012, 0.62, segs=6, at=(4.55, 0, 17.72)),
+  cone(0.05, 0.01, 0.55, segs=6, at=(-4.15, 0, 15.9))
+] | mat("mast_spikes", color=c_iron(), roughness=0.55, metallic=0.5)
+
+# ══════════════════════════════════════════════════════════════════════
+#  TATTERED SPECTRAL SAILS  (grid sheets torn into ragged hanging strips)
+# ══════════════════════════════════════════════════════════════════════
+def sstrip(x, zt, zb, y0, y1, bulge, taper, tear) = sheet([[[x + bulge * (0.78 * sin(v * 3.1416) + 0.22 * v), y0 + (y1 - y0) * (0.5 - 0.5 * (1 - taper * v)), zt - (zt - zb) * v], [x + bulge * (0.90 * sin(v * 3.1416) + 0.22 * v) + 0.10 * sin(v * 3.14), (y0 + y1) * 0.5, zt - (zt - zb) * v], [x + bulge * (0.78 * sin(v * 3.1416) + 0.22 * v), y1 - (y1 - y0) * (0.5 - 0.5 * (1 - taper * v)), zt - (zt - zb) * v + tear * v]] for v in [0.0, 0.34, 0.67, 1.0]], t=0.055)
+def ragged(x, zt, base, ylo, yhi, n, start, step, bulge, seed) = [sstrip(x, zt, base + 0.62 * abs(sin(i * 2.1 + seed)) + 0.42 * (i % 2) + 0.95 * abs(sin(i * 1.31 + seed)) * abs(sin(i * 1.31 + seed)), ylo + (yhi - ylo) * i / n + 0.03 + 0.14 * abs(sin(i * 1.7 + seed)), ylo + (yhi - ylo) * (i + 1) / n - 0.03 - 0.07 * abs(sin(i * 2.9 + seed)), bulge, 0.22, 0.50 * sin(i * 4.3 + seed)) for i in range(start, n, step)]
+# thin torn horizontal ribbon (cloth band across top of a sail)
+def band(x, zt, zb, ylo, yhi, bulge, seed) = sheet([[[x + bulge * (0.30 * sin(((y - ylo) / (yhi - ylo)) * 3.1416) + 0.10), y, zt - 0.10 * abs(sin(y * 3.0 + seed))], [x + bulge * (0.34 * sin(((y - ylo) / (yhi - ylo)) * 3.1416) + 0.10), y, zb - 0.16 * abs(sin(y * 4.1 + seed))]] for y in [ylo, ylo + (yhi - ylo) * 0.25, ylo + (yhi - ylo) * 0.5, ylo + (yhi - ylo) * 0.75, yhi]], t=0.05)
+
+sails_mid = (
+  ragged(0.35, 10.35, 5.95, -4.10, 4.10, 9, 0, 2, 1.05, 0.7) +
+  ragged(0.35, 13.15, 10.15, -3.30, 3.30, 7, 0, 2, 0.85, 1.4) +
+  ragged(0.35, 16.55, 14.15, -2.30, 2.30, 5, 0, 2, 0.65, 2.2) +
+  ragged(4.55, 9.0, 5.75, -3.50, 3.50, 8, 0, 2, 0.95, 2.6) +
+  ragged(4.55, 11.65, 9.05, -2.80, 2.80, 6, 0, 2, 0.75, 3.1) +
+  ragged(4.55, 14.75, 12.80, -1.90, 1.90, 4, 0, 2, 0.55, 3.8)
+) | mat("sail_spectral", color=(0.21, 0.34, 0.32), roughness=0.9, double_sided=true)
+sails_dark = (
+  ragged(0.35, 10.35, 5.95, -4.10, 4.10, 9, 1, 2, 1.05, 0.7) +
+  ragged(0.35, 13.15, 10.15, -3.30, 3.30, 7, 1, 2, 0.85, 1.4) +
+  ragged(0.35, 16.55, 14.15, -2.30, 2.30, 5, 1, 2, 0.65, 2.2) +
+  ragged(4.55, 9.0, 5.75, -3.50, 3.50, 8, 1, 2, 0.95, 2.6) +
+  ragged(4.55, 11.65, 9.05, -2.80, 2.80, 6, 1, 2, 0.75, 3.1) +
+  ragged(4.55, 14.75, 12.80, -1.90, 1.90, 4, 1, 2, 0.55, 3.8) +
+  ragged(-4.15, 10.1, 6.55, -3.0, 3.0, 7, 1, 2, 0.82, 4.4) +
+  ragged(-4.15, 12.65, 10.05, -2.15, 2.15, 5, 1, 2, 0.62, 5.0)
+) | mat("sail_dark", color=(0.145, 0.245, 0.25), roughness=0.92, double_sided=true)
+sails_mizzen = (
+  ragged(-4.15, 10.1, 6.55, -3.0, 3.0, 7, 0, 2, 0.82, 4.4) +
+  ragged(-4.15, 12.65, 10.05, -2.15, 2.15, 5, 0, 2, 0.62, 5.0)
+) | mat("sail_mizzen", color=(0.23, 0.36, 0.32), roughness=0.9, double_sided=true)
+
+# tattered top bands / patches that make the cloth read as whole sails with holes
+sail_bands = (
+  [band(0.35, 10.35, 9.45, -3.95, 3.95, 1.05, 0.2), band(0.35, 13.15, 12.45, -3.15, 3.15, 0.85, 1.1), band(0.35, 16.55, 16.0, -2.2, 2.2, 0.65, 2.0),
+   band(4.55, 9.0, 8.15, -3.35, 3.35, 0.95, 2.2), band(4.55, 11.65, 10.95, -2.65, 2.65, 0.75, 3.0), band(4.55, 14.75, 14.2, -1.8, 1.8, 0.55, 3.5),
+   band(-4.15, 10.1, 9.3, -2.85, 2.85, 0.82, 4.0), band(-4.15, 12.65, 12.05, -2.0, 2.0, 0.62, 4.8)]
+) | mat("sail_patch_top", color=(0.25, 0.38, 0.34), roughness=0.9, double_sided=true)
+
+# spanker (fore-and-aft gaff sail on the mizzen) built from ragged vertical strips
+def zstrip(x0, x1, zt, zb, y, taper, seed) = sheet([[[x0 + (x1 - x0) * (0.5 - 0.5 * (1 - taper * v)) + 0.10 * sin(v * 3.14 + seed), y + 0.75 * sin(v * 3.1416) + 0.30 * v, zt - (zt - zb) * v], [x0 + (x1 - x0) * 0.5 + 0.12 * sin(v * 3.14 + seed), y + 0.85 * sin(v * 3.1416) + 0.30 * v, zt - (zt - zb) * v - 0.12 * v], [x0 + (x1 - x0) * (0.5 + 0.5 * (1 - taper * v)) + 0.10 * sin(v * 3.14 + seed), y + 0.75 * sin(v * 3.1416) + 0.30 * v, zt - (zt - zb) * v + 0.25 * sin(v * 4.1 + seed)]] for v in [0.0, 0.35, 0.68, 1.0]], t=0.055)
+spanker_a = [zstrip(-4.25 - i * 0.6, -4.25 - (i + 1) * 0.6, 10.2, 6.2 + 0.1 * i, 0.0, 0.25, i * 1.1) for i in range(0, 6, 2)] | mat("spanker_spectral", color=(0.20, 0.32, 0.29), roughness=0.9, double_sided=true)
+spanker_b = [zstrip(-4.25 - i * 0.6, -4.25 - (i + 1) * 0.6, 10.2, 6.2 + 0.1 * i, 0.0, 0.25, i * 1.1) for i in range(1, 6, 2)] | mat("spanker_dark", color=(0.13, 0.23, 0.22), roughness=0.92, double_sided=true)
+
+# jib sails: big torn triangular ghosts stretched from foremast to bowsprit
+def jib_strip(hx, hz, tx, tz, cx, cz, v0, v1, bulge, shrink) = sheet([[[(1 - u) * (hx + (tx - hx) * v) + u * (hx + (cx - hx) * v + shrink * v * v), 0.0 + 0.55 * u * sin(v * 3.1416) + 0.12 * sin(v * 7.0), (1 - u) * (hz + (tz - hz) * v) + u * (hz + (cz - hz) * v)] for u in [0.0, 0.34, 0.68, 1.0 - shrink]] for v in [v0, (v0 + v1) * 0.5, v1]], t=0.05)
+# outer flying jib (long)
+jib1_a = [jib_strip(4.95, 12.75, 13.15, 6.25, 8.0, 7.3, 0.0 + i * 0.16, 0.16 + (i + 1) * 0.16, 1.0, 0.05 * i) for i in [0, 2, 4]] | mat("jib_spectral", color=(0.19, 0.32, 0.30), roughness=0.9, double_sided=true)
+jib1_b = [jib_strip(4.95, 12.75, 13.15, 6.25, 8.0, 7.3, 0.0 + i * 0.16, 0.16 + (i + 1) * 0.16, 1.0, 0.05 * i) for i in [1, 3, 5]] | mat("jib_dark", color=(0.13, 0.23, 0.23), roughness=0.92, double_sided=true)
+# inner forestaysail
+jib2_a = [jib_strip(4.65, 11.0, 11.4, 5.25, 6.75, 6.85, 0.0 + i * 0.2, 0.2 + (i + 1) * 0.2, 0.8, 0.04 * i) for i in [0, 2]] | mat("jib2_spectral", color=(0.17, 0.29, 0.27), roughness=0.9, double_sided=true)
+jib2_b = [jib_strip(4.65, 11.0, 11.4, 5.25, 6.75, 6.85, 0.0 + i * 0.2, 0.2 + (i + 1) * 0.2, 0.8, 0.04 * i) for i in [1, 3]] | mat("jib2_dark", color=(0.12, 0.21, 0.21), roughness=0.92, double_sided=true)
+
+# ragged black spectral pennants at mastheads
+def pennant(x, z, y, len, drop, seed) = sheet([[[x + u * len, y + 0.12 * sin(u * 8.0 + seed), z], [x + u * len, y - drop * (1 - 0.55 * u) + 0.10 * sin(u * 6.0 + seed), z - 0.06 * u]] for u in [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]], t=0.045)
+pennants = [pennant(0.35, 19.15, 0.05, -2.5, 0.85, 0.4), pennant(4.55, 17.05, 0.05, -2.0, 0.72, 1.7), pennant(-4.15, 15.25, 0.05, -1.8, 0.64, 2.8)] | mat("spectral_pennants", color=(0.10, 0.20, 0.20), roughness=0.9, double_sided=true)
+
+# ══════════════════════════════════════════════════════════════════════
+#  FIGUREHEAD — great skull with kraken-tentacle beard
+# ══════════════════════════════════════════════════════════════════════
+# sweeping bow stem and curled beakhead timbers cradling the skull
+bow_stem_curve = tube(bezier([(8.35, 0.0, 3.1), (9.35, 0.0, 2.35), (10.35, 0.0, 2.45), (10.55, 0.0, 3.25)], segs=10), r=0.34) | mat("bow_stem", color=(0.25, 0.33, 0.27), roughness=0.86)
+bow_scrolls = (
+  [tube(bezier([(8.55, s * 0.95, 3.45), (9.3, s * 1.5, 3.05), (10.1, s * 1.18, 3.25), (10.25, s * 0.55, 3.15)], segs=8), r=0.14) for s in [1, -1]] +
+  [tube(bezier([(7.8, s * 1.55, 3.15), (8.5, s * 1.95, 2.85), (9.1, s * 1.65, 2.65), (9.4, s * 1.2, 2.75)], segs=8), r=0.12) for s in [1, -1]]
+) | mat("bow_scrolls", color=c_moss(), roughness=0.86)
+
+# skull cranium & jaw
+skull_head = sphere(0.82, segs=16, rings=11) | scale(1.08, 0.93, 1.0) | move(10.58, 0, 3.26) | mat("skull_bone", color=c_bone(), roughness=0.72)
+skull_jaw = box(0.62, 0.96, 0.38) | move(11.18, 0, 2.74) | mat("skull_bone_jaw", color=(0.74, 0.76, 0.64), roughness=0.78)
+skull_chin = box(0.54, 0.80, 0.22) | move(11.12, 0, 2.26) | mat("skull_bone_chin", color=(0.62, 0.65, 0.54), roughness=0.82)
+skull_cheek_l = sphere(0.28, segs=10, rings=6) | scale(0.9, 0.8, 1.0) | move(11.02, 0.58, 3.04) | mat("skull_cheeks", color=c_bone_dk(), roughness=0.78)
+skull_cheek_r = sphere(0.28, segs=10, rings=6) | scale(0.9, 0.8, 1.0) | move(11.02, -0.58, 3.04) | mat("skull_cheeks2", color=c_bone_dk(), roughness=0.78)
+# brow ridges
+brow_l = box(0.28, 0.56, 0.17) | rot(-18, 0, 12) | move(11.12, 0.37, 3.67) | mat("skull_brows", color=(0.68, 0.71, 0.59), roughness=0.8)
+brow_r = box(0.28, 0.56, 0.17) | rot(18, 0, -12) | move(11.12, -0.37, 3.67) | mat("skull_brows2", color=(0.68, 0.71, 0.59), roughness=0.8)
+# eye sockets, glowing pupils and nasal hollow
+socket_l = sphere(0.27, segs=10, rings=6) | scale(0.62, 0.86, 0.92) | move(11.30, 0.34, 3.38) | mat("skull_sockets", color=(0.025, 0.045, 0.045), roughness=0.95)
+socket_r = sphere(0.27, segs=10, rings=6) | scale(0.62, 0.86, 0.92) | move(11.30, -0.34, 3.38) | mat("skull_sockets2", color=(0.025, 0.045, 0.045), roughness=0.95)
+pupil_l = sphere(0.115, segs=10, rings=6, at=(11.46, 0.34, 3.38)) | mat("skull_pupils", color=(0.4, 1.0, 0.66), emissive=(0.25, 1.0, 0.55), roughness=0.3)
+pupil_r = sphere(0.115, segs=10, rings=6, at=(11.46, -0.34, 3.38)) | mat("skull_pupils2", color=(0.4, 1.0, 0.66), emissive=(0.25, 1.0, 0.55), roughness=0.3)
+nose_hollow = box(0.16, 0.26, 0.34) | rot(0, 0, 45) | move(11.46, 0, 3.02) | mat("skull_nose", color=(0.03, 0.05, 0.05), roughness=0.95)
+mouth_hollow = box(0.16, 0.78, 0.26) | move(11.36, 0, 2.51) | mat("skull_mouth", color=(0.03, 0.05, 0.05), roughness=0.95)
+# teeth
+teeth_up = [box(0.12, 0.11, 0.25) | rot(6, 0, 0) | move(11.47, y, 2.57) for y in [-0.33, -0.17, 0.0, 0.17, 0.33]] | mat("teeth_upper", color=(0.88, 0.88, 0.76), roughness=0.6)
+teeth_lo = [box(0.11, 0.11, 0.21) | rot(-6, 0, 0) | move(11.38, y, 2.36) for y in [-0.25, -0.085, 0.085, 0.25]] | mat("teeth_lower", color=(0.78, 0.79, 0.68), roughness=0.65)
+
+# kraken-tentacle beard curling out of the jaw (alternating moss / verdigris)
+beard_moss = [
+  tube(bezier([(11.0, 0.0, 2.2), (11.3, 0.12, 1.55), (11.9, -0.1, 1.15), (11.72, 0.36, 0.72)], segs=10), r=0.17),
+  tube(bezier([(10.98, 0.34, 2.2), (11.2, 0.55, 1.62), (11.75, 0.72, 1.22), (11.95, 0.55, 0.88)], segs=10), r=0.15),
+  tube(bezier([(10.98, -0.34, 2.2), (11.2, -0.55, 1.62), (11.75, -0.72, 1.22), (11.95, -0.55, 0.88)], segs=10), r=0.15),
+  tube(bezier([(10.55, 0.64, 3.05), (11.15, 1.2, 2.92), (11.55, 1.42, 2.35), (11.2, 1.3, 1.82)], segs=10), r=0.15),
+  tube(bezier([(10.55, -0.64, 3.05), (11.15, -1.2, 2.92), (11.55, -1.42, 2.35), (11.2, -1.3, 1.82)], segs=10), r=0.15)
+] | mat("beard_moss", color=(0.22, 0.37, 0.30), roughness=0.82)
+beard_verdigris = [
+  tube(bezier([(10.98, 0.60, 2.18), (11.1, 0.95, 1.65), (11.55, 1.08, 1.3), (11.45, 1.42, 1.02)], segs=10), r=0.14),
+  tube(bezier([(10.98, -0.60, 2.18), (11.1, -0.95, 1.65), (11.55, -1.08, 1.3), (11.45, -1.42, 1.02)], segs=10), r=0.14),
+  tube(bezier([(10.6, 0.18, 2.16), (10.75, 0.42, 1.68), (11.08, 0.6, 1.15), (10.8, 0.95, 0.92)], segs=10), r=0.13),
+  tube(bezier([(10.6, -0.18, 2.16), (10.75, -0.42, 1.68), (11.08, -0.6, 1.15), (10.8, -0.95, 0.92)], segs=10), r=0.13)
+] | mat("beard_verdigris", color=c_verdigris(), roughness=0.74)
+beard_tips = [
+  sphere(0.13, segs=8, rings=5, at=(11.72, 0.36, 0.72)), sphere(0.11, segs=8, rings=5, at=(11.95, 0.55, 0.88)), sphere(0.11, segs=8, rings=5, at=(11.95, -0.55, 0.88)),
+  sphere(0.11, segs=8, rings=5, at=(11.2, 1.3, 1.82)), sphere(0.11, segs=8, rings=5, at=(11.2, -1.3, 1.82)),
+  sphere(0.10, segs=8, rings=5, at=(11.45, 1.42, 1.02)), sphere(0.10, segs=8, rings=5, at=(11.45, -1.42, 1.02)),
+  sphere(0.09, segs=8, rings=5, at=(10.8, 0.95, 0.92)), sphere(0.09, segs=8, rings=5, at=(10.8, -0.95, 0.92))
+] | mat("beard_tips", color=c_moss_lt(), roughness=0.8)
+
+# barnacle crust on skull & bow
+skull_barnacles = [
+  sphere(0.12, segs=7, rings=5, at=(10.15, 0.68, 3.74)), sphere(0.09, segs=7, rings=5, at=(10.0, 0.78, 3.6)),
+  sphere(0.11, segs=7, rings=5, at=(10.22, -0.7, 3.7)), sphere(0.08, segs=7, rings=5, at=(10.68, 0.62, 2.64))
+] | mat("skull_barnacles", color=c_barnacle(), roughness=0.82)
+
+# ══════════════════════════════════════════════════════════════════════
+#  GHOST LANTERNS (emissive emerald glass in iron cages) & BRAZIERS
+# ══════════════════════════════════════════════════════════════════════
+def lg(x, y, z, s) = sphere(0.25 * s, segs=10, rings=7) | scale(1.08, 1.08, 1.22) | move(x, y, z)
+def lroof(x, y, z, s) = cone(0.34 * s, 0.05 * s, 0.30 * s, segs=8, at=(x, y, z + 0.40 * s))
+def lbase(x, y, z, s) = cyl(0.27 * s, 0.11 * s, segs=8, at=(x, y, z - 0.38 * s))
+def lring(x, y, z, s) = torus(0.285 * s, 0.042 * s, segs=10, rings=5, at=(x, y, z))
+
+# [x, y, z, scale] — stern crown lanterns, gallery lanterns, bow lanterns
+LANTS = [(-10.25, 0.0, 8.72, 1.34), (-10.02, 2.12, 7.95, 1.10), (-10.02, -2.12, 7.95, 1.10), (-7.12, 2.72, 6.22, 0.88), (-7.12, -2.72, 6.22, 0.88), (8.30, 2.26, 3.78, 0.92), (8.30, -2.26, 3.78, 0.92)]
+# brazier ghost fires on the quarterdeck rail (mist emitters)
+BRAZ = [(-5.05, 2.02, 4.62, 0.86), (-5.05, -2.02, 4.62, 0.86)]
+
+lamp_glass = [lg(x, y, z, s) for (x, y, z, s) in LANTS] | mat("lantern_glass", color=(0.44, 1.0, 0.68), roughness=0.22, emissive=(0.18, 1.0, 0.52))
+braz_glass = [lg(x, y, z, s) for (x, y, z, s) in BRAZ] | mat("brazier_fire", color=(0.34, 1.0, 0.64), roughness=0.3, emissive=(0.1, 0.95, 0.5))
+lamp_frames = ([lroof(x, y, z, s) for (x, y, z, s) in LANTS + BRAZ] + [lbase(x, y, z, s) for (x, y, z, s) in LANTS + BRAZ] + [lring(x, y, z, s) for (x, y, z, s) in LANTS + BRAZ]) | mat("lantern_frames", color=c_iron(), roughness=0.55, metallic=0.45)
+# vertical cage bars around each lantern
+def lbars(xs, ca, sa) = [(x + 0.25 * s * ca, y + 0.25 * s * sa, z, s) for (x, y, z, s) in xs]
+lamp_bars = [box(0.035, 0.035, 0.56 * s) | move(px, py, pz) for (px, py, pz, s) in lbars(LANTS, 1.0, 0.0) + lbars(LANTS, -0.5, 0.866) + lbars(LANTS, -0.5, -0.866)] | mat("lantern_bars", color=c_verdigris(), roughness=0.6, metallic=0.35)
+# hanging chains / hooks for stern lanterns
+lamp_hooks = [
+  box(0.05, 0.05, 0.5) | move(-10.25, 0, 9.0), box(0.05, 0.05, 0.42) | move(-10.02, 2.12, 8.2), box(0.05, 0.05, 0.42) | move(-10.02, -2.12, 8.2),
+  beam([8.9, 1.55, 4.3], [8.3, 2.26, 4.18], 0.06), beam([8.9, -1.55, 4.3], [8.3, -2.26, 4.18], 0.06),
+  beam([-7.45, 2.05, 6.08], [-7.12, 2.72, 6.08], 0.06), beam([-7.45, -2.05, 6.08], [-7.12, -2.72, 6.08], 0.06)
+] | mat("lantern_hooks", color=c_iron(), roughness=0.6)
+
+# ══════════════════════════════════════════════════════════════════════
+#  RIGGING — stays, shrouds, backstays and ratlines
+# ══════════════════════════════════════════════════════════════════════
+STAYS = [
+  [4.55, 0, 13.55, 13.1, 0, 6.1], [4.55, 0, 8.05, 9.55, 0, 4.85],
+  [0.35, 0, 15.45, 4.55, 0, 8.3], [0.35, 0, 9.1, 4.7, 0, 4.5],
+  [-4.15, 0, 12.3, 0.35, 0, 9.3], [-4.15, 0, 7.95, -0.15, 0, 4.2]
+]
+BACKSTAYS = [
+  [0.35, 0.18, 15.4, -6.25, 2.22, 6.15], [0.35, -0.18, 15.4, -6.25, -2.22, 6.15],
+  [4.55, 0.16, 13.5, -0.2, 2.12, 2.95], [4.55, -0.16, 13.5, -0.2, -2.12, 2.95],
+  [-4.15, 0.14, 12.25, -8.95, 1.65, 6.25], [-4.15, -0.14, 12.25, -8.95, -1.65, 6.25],
+  [0.35, 0.2, 9.1, -1.2, 2.55, 2.85], [0.35, -0.2, 9.1, -1.2, -2.55, 2.85]
+]
+SHROUDS = [
+  [0.35, 0.24, 8.95, -0.45, 2.48, 2.74], [0.35, 0.24, 8.95, 0.25, 2.52, 2.74], [0.35, 0.24, 8.95, 0.95, 2.45, 2.74],
+  [0.35, -0.24, 8.95, -0.45, -2.48, 2.74], [0.35, -0.24, 8.95, 0.25, -2.52, 2.74], [0.35, -0.24, 8.95, 0.95, -2.45, 2.74],
+  [4.55, 0.2, 8.0, 3.75, 1.93, 3.08], [4.55, 0.2, 8.0, 4.48, 1.98, 3.08], [4.55, 0.2, 8.0, 5.2, 1.84, 3.02],
+  [4.55, -0.2, 8.0, 3.75, -1.93, 3.08], [4.55, -0.2, 8.0, 4.48, -1.98, 3.08], [4.55, -0.2, 8.0, 5.2, -1.84, 3.02],
+  [-4.15, 0.18, 7.9, -4.82, 2.32, 4.25], [-4.15, 0.18, 7.9, -4.15, 2.4, 4.28], [-4.15, 0.18, 7.9, -3.5, 2.32, 4.15],
+  [-4.15, -0.18, 7.9, -4.82, -2.32, 4.25], [-4.15, -0.18, 7.9, -4.15, -2.4, 4.28], [-4.15, -0.18, 7.9, -3.5, -2.32, 4.15]
+]
+# ratlines crossing the shrouds (three per mast side)
+RATS = [
+  [-0.32, 2.45, 4.15, 0.82, 2.46, 4.15], [-0.32, 2.45, 5.35, 0.82, 2.46, 5.35], [-0.32, 2.45, 6.55, 0.82, 2.46, 6.55],
+  [-0.32, -2.45, 4.15, 0.82, -2.46, 4.15], [-0.32, -2.45, 5.35, 0.82, -2.46, 5.35], [-0.32, -2.45, 6.55, 0.82, -2.46, 6.55],
+  [3.86, 1.92, 4.45, 5.08, 1.86, 4.4], [3.86, 1.92, 5.6, 5.08, 1.86, 5.55],
+  [3.86, -1.92, 4.45, 5.08, -1.86, 4.4], [3.86, -1.92, 5.6, 5.08, -1.86, 5.55],
+  [-4.75, 2.31, 5.2, -3.58, 2.32, 5.15], [-4.75, 2.31, 6.3, -3.58, 2.32, 6.25],
+  [-4.75, -2.31, 5.2, -3.58, -2.32, 5.15], [-4.75, -2.31, 6.3, -3.58, -2.32, 6.25]
+]
+rigging = (
+  [rope([ax, ay, az], [bx, by, bz]) for (ax, ay, az, bx, by, bz) in STAYS] +
+  [rope([ax, ay, az], [bx, by, bz]) for (ax, ay, az, bx, by, bz) in BACKSTAYS] +
+  [rope([ax, ay, az], [bx, by, bz]) for (ax, ay, az, bx, by, bz) in SHROUDS] +
+  [beam([ax, ay, az], [bx, by, bz], 0.035) for (ax, ay, az, bx, by, bz) in RATS]
+) | mat("rigging_rope", color=c_rope(), roughness=0.9)
+
+# ══════════════════════════════════════════════════════════════════════
+#  STERN GHOST THRUSTERS, RUDDER & KEEL
+# ══════════════════════════════════════════════════════════════════════
+# rudder & hinges
+rudder = box(0.30, 0.42, 4.4) | move(-9.32, 0, 1.15) | mat("rudder", color=(0.16, 0.21, 0.19), roughness=0.88)
+rudder_hinges = [box(0.38, 0.52, 0.16) | move(-9.34, 0, z) for z in [0.1, 1.4, 2.7]] | mat("rudder_hinges", color=c_verdigris(), roughness=0.7, metallic=0.25)
+keel_bar = beam([-9.1, 0, -0.9], [7.8, 0, -1.95], 0.16) | mat("keel_bar", color=(0.12, 0.16, 0.15), roughness=0.9)
+
+# twin spectral thruster pods under the stern (ghost-fire engines)
+pod_body = (
+  [cyl(0.36, 1.02, segs=12, axis="x", at=(-8.5, y, -0.42)) for y in [1.32, -1.32]] +
+  [cone(0.44, 0.18, 0.45, segs=12, axis="x", at=(-9.2, y, -0.42)) for y in [1.32, -1.32]] +
+  [torus(0.38, 0.12, segs=12, rings=6) | rot(0, 90, 0) | move(-9.42, y, -0.42) for y in [1.32, -1.32]]
+) | mat("thruster_bronze", color=(0.20, 0.34, 0.31), roughness=0.62, metallic=0.35)
+pod_bands = (
+  [cyl(0.42, 0.12, segs=12, axis="x", at=(-8.05, y, -0.42)) for y in [1.32, -1.32]] +
+  [cyl(0.40, 0.10, segs=12, axis="x", at=(-8.85, y, -0.42)) for y in [1.32, -1.32]]
+) | mat("thruster_bands", color=c_moss(), roughness=0.7)
+pod_fire = (
+  [sphere(0.28, segs=10, rings=6, at=(-9.62, 1.32, -0.42)), sphere(0.28, segs=10, rings=6, at=(-9.62, -1.32, -0.42)),
+   sphere(0.17, segs=8, rings=5, at=(-8.6, 1.32, -0.42)), sphere(0.17, segs=8, rings=5, at=(-8.6, -1.32, -0.42))]
+) | mat("thruster_core", color=(0.36, 1.0, 0.66), roughness=0.25, emissive=(0.12, 0.98, 0.55))
+# struts holding pods to hull
+pod_struts = [beam([-8.35, y * 0.72, -0.28], [-8.35, y, -0.16], 0.11) for y in [1.32, -1.32]] | mat("pod_struts", color=c_iron(), roughness=0.6)
+
+# ══════════════════════════════════════════════════════════════════════
+#  SEA GROWTH — hanging moss, barnacles, ghost-lit urchins
+# ══════════════════════════════════════════════════════════════════════
+# hanging moss / kelp drips from rails and gunwales
+def kelp(x, y, zt, len, r) = cone(0.11, 0.015, len, segs=5, at=(x, y, zt - len * 0.5)) | rot(180, 0, 0)
+# orientation: cone tapers upward; flip -> widest at top, tip downward
+KELP = [
+  [5.7, 1.74, 2.72, 1.15, 0.13], [5.1, 1.95, 2.78, 0.85, 0.12], [4.4, 2.08, 2.84, 1.25, 0.14], [3.6, 2.2, 2.82, 0.7, 0.11], [2.7, 2.32, 2.8, 1.05, 0.13], [1.6, 2.43, 2.8, 0.8, 0.12], [0.5, 2.48, 2.8, 1.2, 0.14], [-0.7, 2.5, 2.8, 0.78, 0.12], [-2.0, 2.44, 2.8, 0.9, 0.12],
+  [5.7, -1.74, 2.72, 0.95, 0.12], [4.4, -2.08, 2.84, 1.1, 0.14], [3.2, -2.26, 2.82, 0.85, 0.12], [1.9, -2.4, 2.8, 1.2, 0.13], [0.6, -2.48, 2.8, 0.72, 0.11], [-0.6, -2.5, 2.8, 1.0, 0.13], [-1.9, -2.45, 2.8, 0.86, 0.12],
+  [7.6, 1.25, 3.36, 0.95, 0.12], [7.6, -1.25, 3.36, 0.72, 0.12], [-6.9, 2.15, 5.72, 1.0, 0.13], [-6.9, -2.15, 5.72, 0.85, 0.13], [-8.2, 1.8, 6.05, 0.7, 0.11], [-8.2, -1.8, 6.05, 0.9, 0.12]
+]
+kelp_all = ([cone(0.12, 0.012, l, segs=5) | rot(180, 0, 0) | move(x, y, zt - l * 0.5) for (x, y, zt, l, r) in KELP]) | mat("sea_moss", color=(0.25, 0.45, 0.31), roughness=0.9)
+# a few extra kelp strands on the bow / rudder
+kelp_extra = [cone(0.10, 0.012, 1.2, segs=5) | rot(180, 12, 0) | move(9.55, 0.9, 2.9), cone(0.10, 0.012, 0.9, segs=5) | rot(180, -12, 0) | move(9.55, -0.9, 2.85), cone(0.11, 0.012, 1.0, segs=5) | rot(180, 8, 0) | move(-9.5, 0.3, 1.8)] | mat("sea_moss_extra", color=(0.20, 0.38, 0.28), roughness=0.9)
+
+# barnacle clusters along the waterline
+BARN = [
+  [6.0, 1.64, 1.42, 0.17], [5.45, 1.84, 1.1, 0.13], [4.8, 2.0, 0.94, 0.19], [4.2, 2.12, 0.74, 0.14], [3.65, 2.2, 0.6, 0.16],
+  [2.7, 2.28, 0.45, 0.2], [2.15, 2.3, 0.3, 0.12], [1.2, 2.33, 0.15, 0.17], [0.3, 2.34, 0.05, 0.14], [-0.8, 2.33, 0.1, 0.18], [-1.9, 2.3, 0.22, 0.13], [-3.2, 2.24, 0.46, 0.17], [-4.7, 2.12, 0.78, 0.2], [-6.2, 1.94, 1.22, 0.15],
+  [6.0, -1.64, 1.42, 0.14], [5.4, -1.86, 1.08, 0.19], [4.6, -2.04, 0.86, 0.16], [3.8, -2.16, 0.66, 0.2], [3.1, -2.24, 0.52, 0.13],
+  [2.2, -2.3, 0.32, 0.17], [1.4, -2.33, 0.18, 0.14], [0.4, -2.34, 0.04, 0.19], [-0.7, -2.33, 0.1, 0.13], [-1.7, -2.31, 0.2, 0.18], [-3.0, -2.26, 0.42, 0.15], [-4.4, -2.15, 0.72, 0.2], [-5.7, -2.0, 1.1, 0.16]
+]
+barnacles = [sphere(r, segs=7, rings=5) | scale(1.0, 1.0, 0.72) | move(x, y, z) for (x, y, z, r) in BARN] | mat("barnacles", color=c_barnacle(), roughness=0.85)
+# luminous ghost barnacles (sparse, give the hull a faint green shimmer at night)
+BARN_GLOW = [[4.3, 2.1, 0.82, 0.10], [1.6, -2.3, 0.26, 0.09], [-0.4, 2.3, 0.12, 0.11], [-4.2, 2.15, 0.72, 0.10], [-5.9, -1.98, 1.18, 0.11], [3.2, -2.24, 0.58, 0.08], [6.3, 1.48, 1.62, 0.09], [-7.2, 1.72, 2.15, 0.1], [-7.2, -1.72, 2.15, 0.1]]
+barn_glow = [sphere(r, segs=7, rings=5, at=(x, y, z)) for (x, y, z, r) in BARN_GLOW] | mat("ghost_barnacles", color=(0.28, 0.9, 0.6), roughness=0.4, emissive=(0.08, 0.72, 0.4))
