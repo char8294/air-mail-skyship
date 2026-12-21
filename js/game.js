@@ -12,6 +12,7 @@
 
   const SHIP_SCALE = 0.46;
   const FLIGHT_Y = 7.25;
+  const SHIP_SPEED_SCALE = 0.6; // ลดความเร็วเรือทุกลำลง 40% (คูณกับ maxSpeed: เดินหน้า/ถอยหลัง/Boost)
   const ARENA_R = 48; // ขยายแผนที่สำหรับดวลสูงสุด 5 คน (เดิม 36 → 48: รัศมี +33%, พื้นที่ ~1.78 เท่า)
   const MAX_SHIPS = 5; // ผู้เล่นสูงสุดในโหมดเพื่อน (host + guest สูงสุด 4 คน)
 
@@ -736,7 +737,7 @@
       s.hdg += s.angVel * dt;
 
       const f = fwdOf(s);
-      let targetSpeed = def.maxSpeed * (1 + 0.30 * s.throttleSm) * (slowOn ? 0.55 : 1);
+      let targetSpeed = def.maxSpeed * SHIP_SPEED_SCALE * (1 + 0.30 * s.throttleSm) * (slowOn ? 0.55 : 1);
       if (s.boosting) targetSpeed *= (slowOn ? 1.42 : 1.95);
       if (s.buff.id === 'express') targetSpeed *= 1.06;
       const resp = def.accel * (s.boosting ? 1.25 : 1) * (slowOn ? 0.85 : 1);
@@ -1094,6 +1095,13 @@
           // หันกราบเข้าหาเป้าและคุมระยะด้วยคันเร่ง (เล็งเผื่อกระสุนย้อย)
           targetH = sideAngle(s, aimAng, ai.side);
           throttle = d < 9.4 ? -0.32 : (d > 12.8 ? 0.55 : 0.1);
+          if (d > 15.5) {
+            // อยู่ไกลเกินระยะยิง: โค้งเข้าหาเป้าก่อนเพื่อปิดระยะ (ไม่บินวนกันอยู่ไกล ๆ โดยเฉพาะตอนเรือช้าลง)
+            const close = clamp((d - 15.5) / 5.5, 0, 1) * 0.9;
+            const intAng = headingOfDir(dx + e.vx * 0.9, dz + e.vz * 0.9);
+            targetH = targetH + wrapAngle(intAng - targetH) * close;
+            throttle = Math.max(throttle, 0.9);
+          }
           if (d < 8.9) {
             const peelH = dirAng + (ai.side > 0 ? 1 : -1) * 1.9;
             const blend = clamp((8.9 - d) / 1.0, 0, 1) * 0.72;

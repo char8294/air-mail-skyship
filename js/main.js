@@ -124,12 +124,13 @@
       const root = map[k];
       hintUI[k] = {
         root, key: root.querySelector('.sh-key'), pin: root.querySelector('.sh-pin'), stem: root.querySelector('.sh-stem'),
-        lastCls: '', measured: false, cw: 26, ch: 22
+        fill: root.querySelector('.sh-key-fill'), cd: root.querySelector('.sh-cd'),
+        lastCls: '', lastRel: -1, lastCd: '', wasReload: false, popUntil: -1, denyUntil: -1, measured: false, cw: 26, ch: 22
       };
     }
   })();
   function invalidateHints() {
-    for (const k of Object.keys(hintUI)) { hintUI[k].lastCls = ''; hintUI[k].measured = false; }
+    for (const k of Object.keys(hintUI)) { hintUI[k].lastCls = ''; hintUI[k].lastRel = -1; hintUI[k].lastCd = ''; hintUI[k].measured = false; }
   }
 
   // ลูกศรพรีวิวจุดกระทบขณะชาร์จ (port/star/bow) + ข้อมูลพรีวิวสำหรับ glow
@@ -2433,6 +2434,8 @@
             spawnFloater('RELOADING!', wp[0], wp[1] + 1.9, wp[2], 'floater--deny', { life: 0.8, vy: 1.8, scale: 0.85 });
             const ui = gunUI[ev.key];
             if (ui) { ui.box.classList.remove('is-denied'); void ui.box.offsetWidth; ui.box.classList.add('is-denied'); }
+            const hui = hintUI[ev.key];
+            if (hui) hui.denyUntil = state.t + 0.34;
           }
           break;
         }
@@ -3536,6 +3539,7 @@
       let frac = ready ? 1 : clamp(1 - rem / Math.max(0.12, maxReload), 0, 1);
       if (charging) frac = clamp(ch.t / params.full, 0.02, 1);
       ui.fill.style.width = (frac * 100).toFixed(1) + '%';
+      ui.box.style.setProperty('--rel', frac.toFixed(3));
       ui.box.classList.toggle('is-reloading', !ready && !charging);
       ui.box.classList.toggle('is-charging', charging);
       ui.box.classList.toggle('is-perfect', inPerfect);
@@ -3685,13 +3689,38 @@
       if (dl < 4) { dx = spec.fallback[0]; dy = spec.fallback[1]; dl = Math.hypot(dx, dy) || 1; }
       dx /= dl; dy /= dl;
 
-      const firing = phase === 'fight' && (
+      // สถานะปืนของปุ่มนี้ → แสดงบนไอคอน: ปกติ (ยิงได้) / กำลังรีโหลด (แถบวิ่ง + เวลา) / กำลังชาร์จ
+      const pd = p.def;
+      const rem = p.guns[spec.key] || 0;
+      const maxReload = (spec.key === 'bow' ? pd.reloadBow : pd.reloadSide) * pd.reloadMul;
+      const chg = p.charge && p.charge[spec.key];
+      const charging = phase === 'fight' && !!(chg && chg.active);
+      const params = G.CHARGE[spec.key === 'bow' ? 'bow' : 'side'];
+      const ready = rem <= 0.0001;
+      const reloading = !ready && !charging;
+      const inPerfect = charging && chg.t >= params.perfectStart && chg.t <= params.perfectEnd;
+      if (reloading) ui.wasReload = true;
+      else if (ui.wasReload) { ui.wasReload = false; if (ready) ui.popUntil = state.t + 0.32; }
+      let frac = ready ? 1 : clamp(1 - rem / Math.max(0.12, maxReload), 0, 1);
+      if (charging) frac = clamp(chg.t / params.full, 0.02, 1);
+      const keyDown = phase === 'fight' && (
         (spec.key === 'port' && keys.q) ||
         (spec.key === 'star' && keys.e) ||
         (spec.key === 'bow' && keys.space)
       );
-      const cls = 'ship-hint ship-hint--' + spec.key + (firing ? ' is-fire' : '');
+      const firing = keyDown && !reloading && !charging;
+      const cls = 'ship-hint ship-hint--' + spec.key +
+        (reloading ? ' is-reload' : '') +
+        (charging ? ' is-charge' : '') +
+        (inPerfect ? ' is-perfect' : '') +
+        (firing ? ' is-fire' : '') +
+        (state.t < ui.popUntil ? ' is-pop' : '') +
+        (state.t < ui.denyUntil ? ' is-deny' : '');
       if (cls !== ui.lastCls) { ui.lastCls = cls; ui.root.className = cls; }
+      const relQ = Math.round(frac * 100) / 100;
+      if (relQ !== ui.lastRel && ui.key) { ui.lastRel = relQ; ui.key.style.setProperty('--rel', relQ.toFixed(2)); }
+      const cdTxt = reloading ? rem.toFixed(1) + 's' : '';
+      if (ui.cd && cdTxt !== ui.lastCd) { ui.lastCd = cdTxt; ui.cd.textContent = cdTxt; }
 
       const cw = ui.cw, ch = ui.ch;
       const off = clamp(W * 0.022, 15, 30);
