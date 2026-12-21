@@ -2066,12 +2066,12 @@ kbd {
   line-height: 1;
   letter-spacing: 0.04em;
   color: var(--accent);
-  background: rgba(26, 16, 48, 0.55);
-  border: 1.5px solid color-mix(in srgb, var(--accent) 68%, transparent);
-  box-shadow: 0 2px 0 rgba(14, 8, 28, 0.42), 0 0 10px color-mix(in srgb, var(--accent) 26%, transparent);
-  opacity: 0.94;
+  background: rgba(26, 16, 48, 0.62);
+  border: 1.5px solid color-mix(in srgb, var(--accent) 82%, transparent);
+  box-shadow: 0 2px 0 rgba(14, 8, 28, 0.45), 0 0 11px color-mix(in srgb, var(--accent) 34%, transparent);
+  opacity: 1;
   transition: opacity 0.16s ease, background 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
-  will-change: transform, opacity;
+  will-change: transform;
 }
 /* ตัวเติมความคืบหน้าการรีโหลด/ชาร์จ (กวาดซ้าย → ขวาตามค่า --rel) */
 .sh-key-fill {
@@ -2112,19 +2112,19 @@ kbd {
   pointer-events: none;
   transition: opacity 0.12s ease;
 }
-/* กำลังรีโหลด: ไอคอนหรี่ลง + แถบเติมสีส้มวิ่งไปมา + แสดงเวลา */
+/* กำลังรีโหลด: ไอคอนซีดจางลงมาก (ตัวอักษรหมอง + พื้นหรี่) + แถบสีส้มวิ่ง + เวลา */
 .ship-hint.is-reload .sh-key {
-  opacity: 0.88;
-  color: #ffe6c8;
-  border-color: rgba(255, 170, 110, 0.62);
-  background: rgba(20, 12, 34, 0.62);
-  box-shadow: 0 2px 0 rgba(14, 8, 28, 0.42);
-  text-shadow: 0 1px 3px rgba(20, 10, 30, 0.88);
+  opacity: 0.8;
+  color: rgba(226, 214, 236, 0.58);
+  border-color: rgba(255, 170, 110, 0.34);
+  background: rgba(20, 12, 34, 0.55);
+  box-shadow: 0 1px 0 rgba(14, 8, 28, 0.28);
+  text-shadow: none;
 }
-.ship-hint.is-reload .sh-key-fill { opacity: 1; }
+.ship-hint.is-reload .sh-key-fill { opacity: 0.55; }
 .ship-hint.is-reload .sh-cd { opacity: 1; }
-.ship-hint.is-reload .sh-pin { background: #ffb27a; opacity: 0.72; }
-.ship-hint.is-reload .sh-stem { opacity: 0.45; }
+.ship-hint.is-reload .sh-pin { background: #ffb27a; opacity: 0.4; }
+.ship-hint.is-reload .sh-stem { opacity: 0.22; }
 /* กำลังชาร์จ: ไอคอนสว่างสีทอง + แถบชาร์จวิ่งจนสุด (Perfect จะสว่างวาบ) */
 .ship-hint.is-charge .sh-key {
   opacity: 1;
@@ -2151,34 +2151,25 @@ kbd {
 .ship-hint.is-fire .sh-key {
   opacity: 1;
   color: #2a1636;
-  background: linear-gradient(180deg, #ffeec2, #f3b25f);
-  border-color: #ffdca0;
-  box-shadow: 0 2px 0 #8e4a2a, 0 0 16px rgba(255, 190, 110, 0.6);
+  background: linear-gradient(180deg, #fff3d2, #ffc574);
+  border-color: #ffe9bc;
+  box-shadow: 0 2px 0 #8e4a2a, 0 0 16px rgba(255, 200, 120, 0.7);
+  text-shadow: none;
 }
 .ship-hint.is-fire .sh-pin { opacity: 0.95; }
 .ship-hint.is-fire .sh-stem { opacity: 0.9; }
-/* ปืนพร้อมยิงอีกครั้ง: ปุ่มเด้งรับรู้ทันที (ใช้ scale แยกจาก transform ที่ใช้จัดตำแหน่ง) */
-.ship-hint.is-pop .sh-key { animation: hintReadyPop 0.32s ease-out; }
-@keyframes hintReadyPop {
-  0% { scale: 0.9; }
-  45% { scale: 1.22; }
-  100% { scale: 1; }
-}
-/* กดยิงตอนยังรีโหลด: ปุ่มสั่นเตือน */
+/* กดยิงตอนยังรีโหลด: ขอบแดงวาบเตือน (ไม่ขยับตำแหน่งไอคอน) */
 .ship-hint.is-deny .sh-key {
   border-color: #ff8f78;
-  box-shadow: 0 0 0 1px rgba(255, 120, 96, 0.45), 0 0 12px rgba(255, 100, 80, 0.5);
-  animation: hintDenyShake 0.32s ease-out;
+  animation: hintDenyFlash 0.34s ease-out;
 }
-@keyframes hintDenyShake {
-  0%, 100% { translate: 0 0; }
-  20% { translate: -3px 0; }
-  45% { translate: 3px 0; }
-  70% { translate: -2px 0; }
+@keyframes hintDenyFlash {
+  0% { box-shadow: 0 0 0 2.5px rgba(255, 130, 100, 0.95), 0 0 18px rgba(255, 90, 70, 0.85); border-color: #ffb19c; }
+  100% { box-shadow: 0 0 0 0 rgba(255, 120, 96, 0), 0 0 0 rgba(255, 90, 70, 0); }
 }
 
 @media (max-width: 640px) {
-  .sh-key { min-width: 22px; height: 19px; font-size: 9.5px; padding: 0 5px; border-radius: 5px; opacity: 0.9; }
+  .sh-key { min-width: 22px; height: 19px; font-size: 9.5px; padding: 0 5px; border-radius: 5px; }
 }
 
 /* ============================================================

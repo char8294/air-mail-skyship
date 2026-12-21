@@ -125,7 +125,7 @@
       hintUI[k] = {
         root, key: root.querySelector('.sh-key'), pin: root.querySelector('.sh-pin'), stem: root.querySelector('.sh-stem'),
         fill: root.querySelector('.sh-key-fill'), cd: root.querySelector('.sh-cd'),
-        lastCls: '', lastRel: -1, lastCd: '', wasReload: false, popUntil: -1, denyUntil: -1, measured: false, cw: 26, ch: 22
+        lastCls: '', lastRel: -1, lastCd: '', denyUntil: -1, measured: false, cw: 26, ch: 22
       };
     }
   })();
@@ -3699,8 +3699,6 @@
       const ready = rem <= 0.0001;
       const reloading = !ready && !charging;
       const inPerfect = charging && chg.t >= params.perfectStart && chg.t <= params.perfectEnd;
-      if (reloading) ui.wasReload = true;
-      else if (ui.wasReload) { ui.wasReload = false; if (ready) ui.popUntil = state.t + 0.32; }
       let frac = ready ? 1 : clamp(1 - rem / Math.max(0.12, maxReload), 0, 1);
       if (charging) frac = clamp(chg.t / params.full, 0.02, 1);
       const keyDown = phase === 'fight' && (
@@ -3714,7 +3712,6 @@
         (charging ? ' is-charge' : '') +
         (inPerfect ? ' is-perfect' : '') +
         (firing ? ' is-fire' : '') +
-        (state.t < ui.popUntil ? ' is-pop' : '') +
         (state.t < ui.denyUntil ? ' is-deny' : '');
       if (cls !== ui.lastCls) { ui.lastCls = cls; ui.root.className = cls; }
       const relQ = Math.round(frac * 100) / 100;
