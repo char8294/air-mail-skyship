@@ -68,7 +68,7 @@
     mark: { name: 'MARKED', th: 'ถูกหมายเป้า', color: '#58d8ff' }
   };
 
-  /* ── เรือ 3 ลำ ──────────────────────────────────────────── */
+  /* ── เรือ 4 ลำ ──────────────────────────────────────────── */
 
   const CLASSES = {
     mail: {
@@ -115,9 +115,24 @@
       skillShort: 'ยิง 2 กราบพร้อมกัน · กระสุนเพลิง',
       skillCd: 15.0, skillDur: 5.0,
       bars: { hp: 2, speed: 4, guns: 5, ram: 2, turn: 3 }
+    },
+    pearl: {
+      id: 'pearl', name: 'Black Pearl', th: 'เรือโจรสลัดต้องคำสาป', en: 'CURSED GALLEON', glyph: '☠',
+      tag: 'เรือในตำนาน · คำสาปกระสุน · ป้อมครบเครื่อง',
+      hp: 172, maxSpeed: 4.15, accel: 2.2, turnAccel: 4.5, turnDamp: 2.7, maxTurn: 1.50,
+      broadsideDmg: 8.85, bowDmg: 3.35,
+      reloadSide: 2.72, reloadBow: 0.94, reloadMul: 0.96,
+      cannonMul: 1.03, bowMul: 1.0, ramMul: 1.05,
+      immunity: 'slow',
+      passiveText: 'HP 172 · ปืนใหญ่ +3% · กันสถานะ Slow',
+      skillId: 'curse', skillName: 'CURSED TIDE', skillTh: 'คลื่นคำสาป',
+      skillDesc: '5 วิ: reload เร็วขึ้น ~1.45 เท่า · ดาเมจปืนใหญ่และหัวเรือ +18% · กระสุนทุกนัดติด Slow และ Mark',
+      skillShort: 'คำสาป Slow + Mark · reload เร็วขึ้น',
+      skillCd: 15.0, skillDur: 5.0,
+      bars: { hp: 3, speed: 4, guns: 4, ram: 3, turn: 4 }
     }
   };
-  const CLASS_ORDER = ['mail', 'bulwark', 'tempest'];
+  const CLASS_ORDER = ['mail', 'bulwark', 'tempest', 'pearl'];
 
   /* ── ธีมสีของแต่ละเรือ (ส่งให้ ship.js / renderer) ───────── */
 
@@ -145,6 +160,18 @@
       sail: { c: '#3a283f', d: '#2f2034', o: '#d24c31', O: '#ea653d', p: '#e3ad55', r: '#221726', g: '#e9bb69' },
       flags: { o: '#d24c31', c: '#e3ad55', O: '#ea653d', p: '#2f2034' },
       glow: '#ff8b4a'
+    },
+    // The Black Pearl uses its own dedicated hand-sculpted model (js/blackpearl.js).
+    pearl: {
+      model: 'pearl',
+      hullTint: [1.0, 1.0, 1.0],
+      sail: { c: '#282531', d: '#1f1d27', o: '#423b46', O: '#36313c', p: '#a89a84', r: '#31262b', g: '#cbbca2' },
+      flags: { o: '#19171e', c: '#e9dcc2', O: '#25222b', p: '#c4b499' },
+      glow: '#ffb25d',
+      // cool ghost-fire mist & contrails for the cursed thrusters (lighter wisps than boiler steam)
+      steam: '#c4f4ee', steamEnd: '#628bd3', steamRate: 0.62, steamSize: 0.82, steamAlpha: 0.62,
+      wake: '#d8fbf6', wakeEnd: '#8fc2ec',
+      boostWake: '#c9f8ff', boostWakeEnd: '#7fdcff'
     }
   };
 
@@ -167,6 +194,7 @@
     skill_mail: ['SPECIAL DELIVERY!', 'EXPRESS MAIL!'],
     skill_bulwark: ['CLOUDBREAKER!', 'COMING THROUGH!'],
     skill_tempest: ['INFERNO!!', 'BURN, BABY!'],
+    skill_pearl: ['CURSED TIDE!', 'FEEL THE CURSE!', 'ABYSS TAKE YOU!'],
     low: ["I'M TOO YOUNG TO SINK!", 'NOT LIKE THIS!', 'IS THAT SMOKE?!'],
     kill: ['RETURN TO SENDER!', 'SPECIAL DELIVERY!', 'AIR MAIL WINS!'],
     dead: ['BLAARGH!', 'CURSE YOU, POSTMAN!', 'AAAAAH!']
@@ -447,7 +475,7 @@
       }
       // ป้องกันการกดซ้ำในเฟรมเดียวจาก AI
       s._skillUsedAt = game.time;
-      if (id === 'express' || id === 'inferno') {
+      if (id === 'express' || id === 'inferno' || id === 'curse') {
         s.guns.port *= 0.45; s.guns.star *= 0.45; s.guns.bow *= 0.45;
       }
       emit('skill', { ship: s, id, name: s.def.skillName });
@@ -458,6 +486,7 @@
       let m = 1;
       if (s.buff.id === 'express') m *= 0.42;
       if (s.buff.id === 'inferno') m *= 0.62;
+      if (s.buff.id === 'curse') m *= 0.68;
       return m;
     }
 
@@ -468,7 +497,7 @@
         x: o.x, y: o.y, z: o.z, vx: o.vx, vy: o.vy || 0, vz: o.vz, g: o.g === undefined ? 10 : o.g,
         owner: o.owner, ammo: o.ammo, ammoIndex: o.ammoIndex, damage: o.damage,
         age: 0, life: o.life, radius: o.radius || 0.2, kind: o.kind || 'side',
-        charge: o.charge || 0, perfect: !!o.perfect, trailT: 0
+        charge: o.charge || 0, perfect: !!o.perfect, curse: !!o.curse, trailT: 0
       });
     }
 
@@ -479,7 +508,8 @@
       s.guns[gunKey] = Math.max(0.15, def.reloadSide * def.reloadMul * buffReloadMul(s));
       const ammoIdx = (forceInferno || s.buff.id === 'inferno') ? 1 : s.ammo;
       const ammo = AMMO[ammoIdx];
-      const skillDmg = (s.buff.id === 'express' ? 1.25 : 1) * (s.buff.id === 'inferno' ? 1.05 : 1);
+      const curseOn = s.buff.id === 'curse';
+      const skillDmg = (s.buff.id === 'express' ? 1.25 : 1) * (s.buff.id === 'inferno' ? 1.05 : 1) * (curseOn ? 1.18 : 1);
       const shellDmg = def.broadsideDmg * def.cannonMul * ammo.dmgMul * skillDmg * mult.dmg;
       const f = fwdOf(s), sb = stbOf(s);
       const dx = sb[0] * side, dz = sb[1] * side;
@@ -498,7 +528,7 @@
           vx: pdx * speed + s.vx * 0.28, vz: pdz * speed + s.vz * 0.28,
           vy: (BALLISTICS.side.vy + Math.random() * 0.45) * mult.vy, g: BALLISTICS.side.g,
           owner: s, ammo, ammoIndex: ammoIdx, damage: shellDmg, life: BALLISTICS.side.life, radius: 0.22, kind: 'side',
-          charge: mult.c, perfect: mult.perfect
+          charge: mult.c, perfect: mult.perfect, curse: curseOn
         });
       }
       // แรงสะท้อนถอยหลัง (กระสุนชาร์จแรงจะถอยหลังมากกว่าเล็กน้อย)
@@ -534,7 +564,8 @@
       s.guns.bow = Math.max(0.12, def.reloadBow * def.reloadMul * buffReloadMul(s));
       const ammoIdx = s.ammo;
       const ammo = AMMO[ammoIdx];
-      const dmg = def.bowDmg * def.bowMul * ammo.dmgMul * (s.buff.id === 'express' ? 1.1 : 1) * mult.dmg;
+      const curseOn = s.buff.id === 'curse';
+      const dmg = def.bowDmg * def.bowMul * ammo.dmgMul * (s.buff.id === 'express' ? 1.1 : 1) * (curseOn ? 1.18 : 1) * mult.dmg;
       const f = fwdOf(s);
       const spread = (Math.random() - 0.5) * 0.05;
       const cs = Math.cos(spread), sn = Math.sin(spread);
@@ -545,7 +576,7 @@
         vx: dx * bSpeed + s.vx * 0.4, vz: dz * bSpeed + s.vz * 0.4,
         vy: (BALLISTICS.bow.vy + Math.random() * 0.3) * mult.vy, g: BALLISTICS.bow.g,
         owner: s, ammo, ammoIndex: ammoIdx, damage: dmg, life: BALLISTICS.bow.life, radius: 0.17, kind: 'bow',
-        charge: mult.c, perfect: mult.perfect
+        charge: mult.c, perfect: mult.perfect, curse: curseOn
       });
       s.vx -= f[0] * 0.14; s.vz -= f[1] * 0.14;
       s.stats.shots += 1;
@@ -779,6 +810,12 @@
           let applied = null;
           if (target.alive && ammo.status) {
             applied = applyStatus(target, ammo.status, ammo.dur, p.owner) ? ammo.status : null;
+          }
+          // CURSED TIDE (Black Pearl): every shell during the buff also curses Slow + Mark.
+          // Thresholds keep a single 3-shell volley from firing duplicate status events on every pellet.
+          if (target.alive && p.curse) {
+            if (target.status.slow < 2.25) applyStatus(target, 'slow', 2.6, p.owner);
+            if (target.status.mark < 2.75) applyStatus(target, 'mark', 3.2, p.owner);
           }
           p.owner.stats.hits++;
           emit('hit', {
@@ -1044,6 +1081,8 @@
           } else if (s.def.id === 'bulwark') {
             if ((s.status.burn > 0 || s.status.mark > 0) && d < 12) useSkillNow = true;
             else if (s.hp / s.maxHp < 0.5 && d < 12) useSkillNow = true;
+          } else if (s.def.id === 'pearl') {
+            if (d < 17 && minSideErr < 0.26) useSkillNow = true;
           }
         }
       }

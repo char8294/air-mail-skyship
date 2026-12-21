@@ -243,10 +243,11 @@
   const extrasCache = {};    // per extras kind mesh
   const shipVisuals = new Array(MAX_SHIPS).fill(null);
   const shipExtrasUI = new Array(MAX_SHIPS).fill(null);
-  let extraKindFor = { mail: 'mail', bulwark: 'ram', tempest: 'guns' };
+  // Black Pearl carries its own dedicated model (js/blackpearl.js) so it needs no add-on extras mesh.
+  let extraKindFor = { mail: 'mail', bulwark: 'ram', tempest: 'guns', pearl: 'pearl' };
   const shipMatrices = new Array(MAX_SHIPS).fill(null);
   const shipLooks = new Array(MAX_SHIPS).fill(G.LOOKS.mail);
-  const CLASS_ACCENT = { mail: '#f49455', bulwark: '#8fa9d8', tempest: '#e25b45' };
+  const CLASS_ACCENT = { mail: '#f49455', bulwark: '#8fa9d8', tempest: '#e25b45', pearl: '#5fd0c6' };
   function nships() { return sim ? sim.ships.length : 0; }
   // ข้อมูลผู้เล่น (nick/class) ของเรือ local index นั้น ๆ — ใช้ใน HUD/nameplate (โหมดเพื่อน)
   function localPlayerInfo(li) {
@@ -469,7 +470,7 @@
     return shipCache[lookKey];
   }
   function getExtras(kind) {
-    if (!kind || kind === 'mail') return null;
+    if (!kind || kind === 'mail' || kind === 'pearl') return null;
     if (!(kind in extrasCache)) extrasCache[kind] = AM.buildExtras(gl, kind);
     return extrasCache[kind];
   }
@@ -1631,6 +1632,7 @@
       if (code === 'Digit1' || code === 'Numpad1') { selectClassByIndex(0); return; }
       if (code === 'Digit2' || code === 'Numpad2') { selectClassByIndex(1); return; }
       if (code === 'Digit3' || code === 'Numpad3') { selectClassByIndex(2); return; }
+      if (code === 'Digit4' || code === 'Numpad4') { selectClassByIndex(3); return; }
       if (code === 'Enter' || code === 'Space') { startMatch(); return; }
       if (code === 'KeyM') { toggleMute(); return; }
       return;
@@ -1645,6 +1647,7 @@
         if (code === 'Digit1' || code === 'Numpad1') { mpSetClass(G.CLASS_ORDER[0]); return; }
         if (code === 'Digit2' || code === 'Numpad2') { mpSetClass(G.CLASS_ORDER[1]); return; }
         if (code === 'Digit3' || code === 'Numpad3') { mpSetClass(G.CLASS_ORDER[2]); return; }
+        if (code === 'Digit4' || code === 'Numpad4') { mpSetClass(G.CLASS_ORDER[3]); return; }
       }
       return;
     }
@@ -2454,19 +2457,23 @@
         case 'boost': {
           const s = ev.ship, i = idxOf(s);
           const f = shipForward(s), sb = shipStarboard(s);
-          const mat = shipMatrices[i];
+          const mat = shipMatrices[i], vis = shipVisuals[i];
           if (mat) {
-            const p1 = M.point(mat, [-6.5, 0.6, 2.88]), p2 = M.point(mat, [-6.5, 0.6, -2.88]);
+            const jets = (vis && vis.jets) || [[-6.5, 0.6, 2.88], [-6.5, 0.6, -2.88]];
+            const bLook = shipLooks[i] || G.LOOKS.mail;
+            const jetCol = bLook.wake ? hex(bLook.boostWake || bLook.wake) : C('#fff7ef');
+            const jetEnd = bLook.wakeEnd ? hex(bLook.boostWakeEnd || bLook.wakeEnd) : C('#cdb9e6');
+            const p1 = M.point(mat, jets[0]), p2 = M.point(mat, jets[1] || jets[0]);
             for (const pp of [p1, p2]) {
               for (let k = 0; k < 3; k++) {
                 spawnPuff(pp[0], pp[1], pp[2], -f[0] * (4.5 + rndFx() * 3), 0.4 + rndFx() * 0.6, -f[1] * (4.5 + rndFx() * 3), {
                   life: 0.45 + rndFx() * 0.25, s0: 0.35, s1: 1.45, alpha: 0.6, cell: 1, drag: 1.5, windMul: 0.3, lift: 0.25,
-                  color: C('#fff7ef'), colorEnd: C('#cdb9e6'), fadeIn: 0.03, fadePow: 1.15
+                  color: jetCol, colorEnd: jetEnd, fadeIn: 0.03, fadePow: 1.15
                 });
               }
             }
-            const wp = M.point(mat, [-5.5, 0.6, 0]);
-            spawnSparks(wp[0], wp[1], wp[2], 8, 5.5, scaleC(C('#8fe7ff'), 1.3), 0.8);
+            const wp = M.point(mat, (vis && vis.wakes && vis.wakes[0]) || [-5.5, 0.6, 0]);
+            spawnSparks(wp[0], wp[1], wp[2], 8, 5.5, scaleC(hex(bLook.wake ? '#9fe8ea' : '#8fe7ff'), 1.3), 0.8);
           }
           cam.shake = Math.min(1.25, Math.max(cam.shake, idx === 0 ? 0.18 : 0.1));
           AM.Audio.play.boost();
@@ -2484,20 +2491,25 @@
         case 'skill': {
           const s = ev.ship, i = idxOf(s);
           const mat = shipMatrices[i];
+          const isCurse = ev.id === 'curse';
+          const flashCol = hex(isCurse ? '#9ff3e9' : '#ffe1a0');
+          const sparkCol = hex(isCurse ? '#8cebe5' : '#ffd489');
+          const ringA = hex(isCurse ? '#c9fff6' : '#ffe9b0');
+          const ringB = hex(isCurse ? '#3f93c9' : '#e6a86a');
           if (mat) {
             const wp = M.point(mat, [0.4, 4.0, 0]);
-            sparks.push({ x: wp[0], y: wp[1], z: wp[2], vx: 0, vy: 0, vz: 0, age: 0, life: 0.5, size: 13, color: scaleC(C('#ffe1a0'), 1.4), drag: 0, grav: 0, flash: true });
-            spawnSparks(wp[0], s.y + 2.0, wp[2], 26, 9.5, scaleC(C('#ffd489'), 1.35), 1.15);
+            sparks.push({ x: wp[0], y: wp[1], z: wp[2], vx: 0, vy: 0, vz: 0, age: 0, life: 0.5, size: 13, color: scaleC(flashCol, 1.4), drag: 0, grav: 0, flash: true });
+            spawnSparks(wp[0], s.y + 2.0, wp[2], 26, 9.5, scaleC(sparkCol, 1.35), 1.15);
             for (let k = 0; k < 6; k++) {
               const a = (k / 6) * TAU;
               spawnPuff(s.x + Math.cos(a) * 2.4, s.y + 1.8 + rndFx(), s.z + Math.sin(a) * 2.4, Math.cos(a) * 3, 0.6, Math.sin(a) * 3, {
-                life: 0.6, s0: 0.4, s1: 1.5, alpha: 0.5, cell: 3, drag: 1.2, windMul: 0.3, lift: 0.4, color: C('#ffe9b0'), colorEnd: C('#e6a86a'), fadeIn: 0.04
+                life: 0.6, s0: 0.4, s1: 1.5, alpha: 0.5, cell: 3, drag: 1.2, windMul: 0.3, lift: 0.4, color: ringA, colorEnd: ringB, fadeIn: 0.04
               });
             }
           }
           cam.shake = Math.min(1.25, Math.max(cam.shake, 0.32));
           AM.Audio.play.skill();
-          const sCat = ev.id === 'express' ? 'skill_mail' : ev.id === 'ram' ? 'skill_bulwark' : 'skill_tempest';
+          const sCat = ev.id === 'express' ? 'skill_mail' : ev.id === 'ram' ? 'skill_bulwark' : ev.id === 'curse' ? 'skill_pearl' : 'skill_tempest';
           showBubble(i, pickLine(sCat), 'skill', 3, 2.0);
           announce(s.def.skillName, 'gold small', 1.15);
           break;
@@ -2846,9 +2858,14 @@
       for (let i = 0; i < nships(); i++) {
         const s = sim.ships[i], vis = shipVisuals[i], mat = shipMatrices[i];
         if (!mat || !vis) continue;
-        // funnel steam
-        const rate = s.alive ? (mpIsLobbyLike() ? 3.0 : (s.boosting ? 9.0 : 5.6)) : 0;
-        for (let k = 0; k < 2; k++) {
+        // funnel / ghost-thruster mist (colors can be themed per ship look)
+        const sLook = shipLooks[i] || G.LOOKS.mail;
+        const steamCol = sLook.steam ? C(sLook.steam) : C('#fffbf4');
+        const steamEnd = sLook.steamEnd ? C(sLook.steamEnd) : mixC(C('#f1c5a6'), C('#c6b0e6'), 0.5);
+        const steamRate = sLook.steamRate || 1, steamSize = sLook.steamSize || 1, steamAlpha = sLook.steamAlpha || 1;
+        const rate = s.alive ? (mpIsLobbyLike() ? 3.0 : (s.boosting ? 9.0 : 5.6)) * steamRate : 0;
+        const nFunnels = vis.funnels ? vis.funnels.length : 0;
+        for (let k = 0; k < nFunnels && k < 2; k++) {
           const accIdx = i * 2 + k;
           if (rate > 0) {
             funnelAcc[accIdx] += rate * dt;
@@ -2856,10 +2873,10 @@
               funnelAcc[accIdx] -= 1;
               const p = M.point(mat, vis.funnels[k].localMouth);
               spawnPuff(p[0], p[1] + 0.1, p[2], s.vx * 0.2 + (rndFx() - 0.5) * 0.35, 1.35 + rndFx() * 0.55, s.vz * 0.2 + (rndFx() - 0.5) * 0.35, {
-                life: 3.6 + rndFx() * 1.4, s0: 0.36 + rndFx() * 0.12, s1: 1.95 + rndFx() * 0.75,
-                alpha: 0.56 + rndFx() * 0.1, cell: rndFx() < 0.2 ? 2 : (rndFx() < 0.52 ? 0 : 1),
+                life: 3.6 + rndFx() * 1.4, s0: (0.36 + rndFx() * 0.12) * steamSize, s1: (1.95 + rndFx() * 0.75) * steamSize,
+                alpha: (0.56 + rndFx() * 0.1) * steamAlpha, cell: rndFx() < 0.2 ? 2 : (rndFx() < 0.52 ? 0 : 1),
                 drag: 0.55, windMul: 1.0, lift: 0.45, swirl: 0.45,
-                color: C('#fffbf4'), colorEnd: mixC(C('#f1c5a6'), C('#c6b0e6'), 0.5)
+                color: steamCol, colorEnd: steamEnd
               });
             }
           }
@@ -2932,13 +2949,16 @@
         }
         // boosting jets
         if (s.alive && s.boosting) {
+          const jetCol = sLook.wake ? C(sLook.boostWake || sLook.wake) : C('#fff8ee');
+          const jetEnd = sLook.wakeEnd ? C(sLook.boostWakeEnd || sLook.wakeEnd) : C('#c5b4ea');
           for (let k = 0; k < 2; k++) {
             if (rndFx() < dt * 26) {
-              const pp = M.point(mat, [-6.6, 0.6, k === 0 ? 2.88 : -2.88]);
+              const jl = (vis.jets && vis.jets[k]) || [-6.6, 0.6, k === 0 ? 2.88 : -2.88];
+              const pp = M.point(mat, jl);
               const f = shipForward(s);
               spawnPuff(pp[0], pp[1], pp[2], -f[0] * 5 + s.vx * 0.4, 0.3 + rndFx() * 0.5, -f[1] * 5 + s.vz * 0.4, {
                 life: 0.38, s0: 0.3, s1: 1.1, alpha: 0.5, cell: 1, drag: 1.4, windMul: 0.3, lift: 0.2,
-                color: C('#fff8ee'), colorEnd: C('#c5b4ea'), fadeIn: 0.02
+                color: jetCol, colorEnd: jetEnd, fadeIn: 0.02
               });
             }
           }
@@ -2954,8 +2974,14 @@
             wakeAcc[wIdx] += rate * dt;
             while (wakeAcc[wIdx] >= 1) {
               wakeAcc[wIdx] -= 1;
-              const lp = [-6.85 - boost * 0.5, 0.68, k === 0 ? 2.88 : -2.88];
+              const lp = (vis.wakes && vis.wakes[k]) || [-6.85 - boost * 0.5, 0.68, k === 0 ? 2.88 : -2.88];
               const pp = M.point(mat, lp);
+              const wakeCol = sLook.wake
+                ? C(boost ? (sLook.boostWake || sLook.wake) : sLook.wake)
+                : (boost ? C('#eef6ff') : C('#fff3e2'));
+              const wakeEnd = sLook.wakeEnd
+                ? C(boost ? (sLook.boostWakeEnd || sLook.wakeEnd) : sLook.wakeEnd)
+                : (boost ? C('#a9c5ff') : mixC(C('#fff0dd'), C('#c9b9ec'), 0.55));
               spawnPuff(pp[0], pp[1], pp[2],
                 -f[0] * (0.9 + boost * 2.2) + s.vx * 0.2 + (rndFx() - 0.5) * 0.4,
                 0.12 + rndFx() * 0.2 + boost * 0.25,
@@ -2967,8 +2993,8 @@
                   alpha: boost ? 0.56 : 0.4,
                   cell: rndFx() < 0.6 ? 0 : 1,
                   drag: 1.05, windMul: 0.55, lift: 0.2, swirl: 0.18,
-                  color: boost ? C('#eef6ff') : C('#fff3e2'),
-                  colorEnd: boost ? C('#a9c5ff') : mixC(C('#fff0dd'), C('#c9b9ec'), 0.55),
+                  color: wakeCol,
+                  colorEnd: wakeEnd,
                   fadeIn: 0.05, fadePow: 1.15, rotVel: 0.35
                 });
             }
@@ -3607,11 +3633,21 @@
       const extras = shipExtrasUI[i];
       if (!vis || !mat) continue;
       const look = shipLooks[i];
+      // CURSED TIDE: the cursed galleon glows with a cold ghost-fire aura while its buff is active
+      let baseTint = look.hullTint;
+      if (s.alive && s.buff.id === 'curse') {
+        const pulse = 0.5 + 0.5 * Math.sin(t * 6.4 + i * 1.7);
+        baseTint = [
+          look.hullTint[0] * 0.82 + 0.02,
+          look.hullTint[1] * 0.98 + 0.05 + pulse * 0.05,
+          look.hullTint[2] * 1.06 + 0.12 + pulse * 0.07
+        ];
+      }
       // จังหวะ PERFECT: ตัวเรือสว่างวาบกระพริบเป็นจังหวะ (uTint > 1)
       const blink = i === 0 ? perfectWindowPulse(t) : 0;
       const hullTint = blink > 0.01
-        ? [look.hullTint[0] + blink * 1.05, look.hullTint[1] + blink * 0.88, look.hullTint[2] + blink * 0.5]
-        : look.hullTint;
+        ? [baseTint[0] + blink * 1.05, baseTint[1] + blink * 0.88, baseTint[2] + blink * 0.5]
+        : baseTint;
       setLitUniforms(P.mesh, S, true);
       setU3(P.mesh, 'uTint', hullTint);
       drawMesh(vis.hull, mat);
@@ -3626,7 +3662,7 @@
       }
       // class / corsair extras
       if (extras) {
-        const exBase = (!mp.active && s.side === 'enemy') ? [0.95, 0.9, 0.95] : look.hullTint;
+        const exBase = (!mp.active && s.side === 'enemy') ? [0.95, 0.9, 0.95] : baseTint;
         const exTint = blink > 0.01
           ? [exBase[0] + blink * 1.0, exBase[1] + blink * 0.84, exBase[2] + blink * 0.48]
           : exBase;
@@ -3828,7 +3864,7 @@
       for (let k = 0; k < vis.glows.length; k++) {
         const g = vis.glows[k];
         const p = M.point(mat, g.local);
-        add(p[0], p[1], p[2], g.size * 0.82, mixC(g.color, glowCol, 0.5), g.alpha * 0.85 * flick(k + i * 3));
+        add(p[0], p[1], p[2], g.size * 0.82, mixC(g.color, glowCol, g.custom ? 0 : 0.5), g.alpha * 0.85 * flick(k + i * 3));
       }
     }
     // islands

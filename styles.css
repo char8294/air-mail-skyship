@@ -1354,7 +1354,7 @@ kbd {
 }
 
 .menu-inner {
-  width: min(1060px, 95vw);
+  width: min(1260px, 96vw);
   margin: auto;
   padding: clamp(86px, 12vh, 118px) 0 8px;
 }
@@ -1406,8 +1406,8 @@ kbd {
 
 .ship-cards {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 13px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 11px;
   align-items: stretch;
 }
 
@@ -1453,6 +1453,7 @@ kbd {
 .ship-card--mail { --accent: #f49455; --accent-soft: #ffd08e; }
 .ship-card--bulwark { --accent: #8fa9d8; --accent-soft: #d5e4ff; }
 .ship-card--tempest { --accent: #e25b45; --accent-soft: #ffc3a6; }
+.ship-card--pearl { --accent: #59cfc5; --accent-soft: #e0faf4; }
 
 .sc-check {
   position: absolute;
@@ -1931,7 +1932,24 @@ kbd {
   .duel-bar { width: min(560px, 54vw); }
   .brand-seal { width: 56px; }
   .brand-title { font-size: clamp(36px, 4vw, 50px); }
-  .menu-inner { width: min(980px, 95vw); }
+  .menu-inner { width: min(1120px, 96vw); }
+}
+
+/* 4 เรือ: จอوسط改用 2×2 การ์ดแบบกะทัดรัด (ตัดกล่อง passive ที่ซ้ำกับ tag) ให้เห็นครบในจอ 1024×768 */
+@media (max-width: 1160px) and (min-width: 901px) {
+  .menu-inner, .mp-overlay .mp-inner { width: min(860px, 95vw); }
+  .ship-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .menu-inner { padding-top: 62px; }
+  .menu-head { margin-bottom: 10px; }
+  .ship-card { padding: 11px 12px 10px; gap: 6px; }
+  .ship-card .sc-block:not(.sc-skill) { display: none; }
+  .ship-card .sc-tag { display: none; }
+  .sc-stats { padding: 6px 8px; }
+  .sc-skill { padding: 7px 9px; }
+  .menu-foot { gap: 8px; margin-top: 10px; }
+  .menu-foot .menu-hints { min-width: 0; }
+  .menu-foot .menu-actions { flex: 0 0 auto; flex-wrap: nowrap; }
+  .menu-foot .btn-primary, .menu-foot .btn-ghost { padding-left: 12px; padding-right: 12px; gap: 6px; }
 }
 
 @media (max-width: 1040px) {
@@ -2040,8 +2058,8 @@ kbd {
   .floater--crit { font-size: 26px; }
 }
 
-/* จอเล็ก/เตี้ย: ให้แถบปุ่มเริ่มเกมติดด้านล่างเสมอ เลื่อนการ์ดดูได้โดยปุ่มไม่หาย */
-@media (max-width: 900px), (max-height: 760px) {
+/* จอเล็ก/กลาง (การ์ด 4 ใบเรียง 2×2 หรือ 1 คอลัมน์) / จอเตี้ย: ให้แถบปุ่มเริ่มเกมติดด้านล่างเสมอ เลื่อนการ์ดดูได้โดยปุ่มไม่หาย */
+@media (max-width: 1160px), (max-height: 760px) {
   .menu-foot {
     position: sticky;
     bottom: 4px;
@@ -2103,7 +2121,7 @@ kbd {
 .btn-mp small { color: #2a1530; background: linear-gradient(180deg, #ffe0a8, #f6a55f); border-color: rgba(255, 246, 226, 0.5); }
 .btn-ghost:disabled, .btn-primary:disabled { opacity: 0.55; cursor: default; transform: none; filter: none; }
 
-.mp-overlay .mp-inner { width: min(1020px, 95vw); padding-top: clamp(66px, 8.5vh, 92px); }
+.mp-overlay .mp-inner { width: min(1180px, 96vw); padding-top: clamp(66px, 8.5vh, 92px); }
 .mp-view[hidden] { display: none; }
 
 .mp-card {
@@ -2286,7 +2304,7 @@ kbd {
   text-shadow: 2px 3px 0 rgba(28, 14, 44, 0.9);
 }
 
-.mp-ship-cards { width: min(980px, 100%); margin: 0 auto; }
+.mp-ship-cards { width: min(1140px, 100%); margin: 0 auto; }
 .mp-ship-cards .ship-card { padding: 11px 12px 10px; gap: 6px; }
 .mp-ship-cards .sc-stats, .mp-ship-cards .sc-block:not(.sc-skill) { display: none; }
 .mp-ship-cards .sc-skill { margin-top: 0; padding: 6px 8px; border-radius: 9px; }

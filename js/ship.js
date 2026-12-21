@@ -1079,6 +1079,10 @@
   function createShip(gl, opts) {
     opts = opts || {};
     const look = opts.look || {};
+    // The Black Pearl is a hand-sculpted, dedicated code-built model (js/blackpearl.js).
+    if (look.model === 'pearl' && typeof AM.createPearlShip === 'function') {
+      return AM.createPearlShip(gl, opts);
+    }
     const sailPal = resolvePalette(look.sail, SAIL_COL);
     const flagPal = resolvePalette(look.flags, SAIL_COL);
 
@@ -1271,5 +1275,6 @@
   AM.damageShip = damageShip;
   AM.buildExtras = buildExtras;
   AM.sailCollider = sailCollider;
+  AM.prepHullDamage = prepHullDamage;
   AM.shipColors = { PAL, SAIL_COL };
 })();
